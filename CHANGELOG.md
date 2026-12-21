@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Released]
 
+## [1.2.1]
+- BTI-2389 Improvements
+
 ## [1.2.0]
 - BTI-1701 Security update
 - BTI-1351 Remove GoSettle as payment method (deprecated)

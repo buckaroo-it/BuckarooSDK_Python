@@ -104,3 +104,68 @@ class TestConstruction:
     def test_strips_secret_key(self):
         h = HttpPost("  sec  ")
         assert h.secret_key == "sec"
+
+
+class TestSignedFieldRules:
+    def test_rejects_value_with_field_assignment(self):
+        params = {"add_note": "xbrq_amount=100.00", "brq_amount": "0.01"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET).validate(params) is False
+
+    def test_rejects_encoded_field_assignment_in_value(self):
+        params = {"add_note": "xbrq_statuscode%3D190", "brq_statuscode": "690"}
+        params["brq_signature"] = _sign(
+            {"add_note": "xbrq_statuscode=190", "brq_statuscode": "690"}
+        )
+        assert HttpPost(SECRET).validate(params) is False
+
+    def test_rejects_keys_differing_only_in_case(self):
+        params = {"add_note": "x", "BRQ_STATUSCODE": "190", "brq_statuscode": "690"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET).validate(params) is False
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "add_note=x",
+            "brq_tbrq_statuscode",
+            "brq_xadd_note",
+            "add_xcust_name",
+            "brq_",
+            "brq_amount\n",
+            "brq_n\u00e4me",
+        ],
+    )
+    def test_rejects_malformed_signed_key(self, key):
+        params = {key: "190", "brq_amount": "10.00"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET).validate(params) is False
+
+    def test_website_key_must_match_when_configured(self):
+        params = {"brq_amount": "10.00", "brq_websitekey": "other-shop"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, website_key="shop").validate(params) is False
+
+        params = {"brq_amount": "10.00", "brq_websitekey": "shop"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, website_key="shop").validate(params) is True
+
+    def test_rejects_non_string_value(self):
+        params = {"brq_amount": ["10.00"], "brq_statuscode": "190"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET).validate(params) is False
+
+    def test_accepts_ordinary_values(self):
+        params = {
+            "ADD_order_source": "web",
+            "add_note": "size=large; colour=blue",
+            "brq_amount": "10.00",
+            "brq_customer_name": "brq_ Customer & Co",
+            "brq_payer_hash": "dGVzdA==",
+            "brq_statuscode": "190",
+            "brq_statusmessage": "",
+            "brq_websitekey": "shop",
+            "CUST_CustomerBillingCompany": "Example add_ventures",
+        }
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, website_key="shop").validate(params) is True

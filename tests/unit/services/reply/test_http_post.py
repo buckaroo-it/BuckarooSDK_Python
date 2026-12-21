@@ -150,6 +150,12 @@ class TestSignedFieldRules:
         params["brq_signature"] = _sign(params)
         assert HttpPost(SECRET, website_key="shop").validate(params) is True
 
+    def test_website_key_required_when_configured(self):
+        params = {"brq_amount": "10.00"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, website_key="shop").validate(params) is False
+        assert HttpPost(SECRET).validate(params) is True
+
     def test_rejects_non_string_value(self):
         params = {"brq_amount": ["10.00"], "brq_statuscode": "190"}
         params["brq_signature"] = _sign(params)

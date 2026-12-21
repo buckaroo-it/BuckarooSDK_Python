@@ -11,7 +11,7 @@ from __future__ import annotations
 import hmac
 import re
 from hashlib import sha1
-from typing import List, Mapping, Optional, Tuple
+from typing import List, Mapping, Tuple
 from urllib.parse import unquote_plus
 
 _SIGNED_KEY = re.compile(r"(brq|add|cust)_(?!\w*(brq|add|cust)_)\w+", re.IGNORECASE | re.ASCII)
@@ -24,11 +24,13 @@ class HttpPost:
     SIGNATURE_FIELD = "brq_signature"
     INCLUDE_PREFIXES = ("add_", "brq_", "cust_")
 
-    def __init__(self, secret_key: str, website_key: Optional[str] = None) -> None:
+    def __init__(self, store_key: str, secret_key: str) -> None:
+        if store_key is None or not store_key.strip():
+            raise ValueError("Store key must be provided")
         if secret_key is None or not secret_key.strip():
             raise ValueError("Secret key must be provided")
+        self.store_key = store_key.strip()
         self.secret_key = secret_key.strip()
-        self.website_key = website_key
 
     def validate(self, params: Mapping[str, object]) -> bool:
         """Return True if ``params['brq_signature']`` matches the computed signature."""
@@ -42,14 +44,11 @@ class HttpPost:
         if not provided or not isinstance(provided, str):
             return False
 
-        if self.website_key is not None:
-            website_key = next(
-                (v for k, v in params.items() if k.lower() == "brq_websitekey"), None
-            )
-            if not isinstance(website_key, str) or not hmac.compare_digest(
-                unquote_plus(website_key), self.website_key
-            ):
-                return False
+        store_key = next((v for k, v in params.items() if k.lower() == "brq_websitekey"), None)
+        if not isinstance(store_key, str) or not hmac.compare_digest(
+            unquote_plus(store_key), self.store_key
+        ):
+            return False
 
         fields = self._signed_fields(params)
         if any(not isinstance(v, (str, int, float)) and v is not None for _, v in fields):

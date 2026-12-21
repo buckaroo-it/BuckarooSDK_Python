@@ -9,9 +9,13 @@ in the ``brq_signature`` field of the form body.
 from __future__ import annotations
 
 import hmac
+import re
 from hashlib import sha1
-from typing import Mapping
+from typing import List, Mapping, Optional, Tuple
 from urllib.parse import unquote_plus
+
+_SIGNED_KEY = re.compile(r"(brq|add|cust)_(?!\w*(brq|add|cust)_)\w+", re.IGNORECASE | re.ASCII)
+_FIELD_ASSIGNMENT = re.compile(r"(brq|add|cust)_\w+=", re.IGNORECASE | re.ASCII)
 
 
 class HttpPost:
@@ -20,24 +24,49 @@ class HttpPost:
     SIGNATURE_FIELD = "brq_signature"
     INCLUDE_PREFIXES = ("add_", "brq_", "cust_")
 
-    def __init__(self, secret_key: str) -> None:
+    def __init__(self, secret_key: str, store_key: Optional[str] = None) -> None:
         if secret_key is None or not secret_key.strip():
             raise ValueError("Secret key must be provided")
+        if store_key is not None and not store_key.strip():
+            raise ValueError("Store key must be provided")
         self.secret_key = secret_key.strip()
+        self.store_key = store_key.strip() if store_key is not None else None
 
     def validate(self, params: Mapping[str, object]) -> bool:
         """Return True if ``params['brq_signature']`` matches the computed signature."""
+        if len({k.lower() for k in params}) != len(params):
+            return False
+
         provided = next(
             (v for k, v in params.items() if k.lower() == self.SIGNATURE_FIELD),
             None,
         )
         if not provided or not isinstance(provided, str):
             return False
-        expected = self.compute_signature(params)
-        return hmac.compare_digest(provided, expected)
+
+        if self.store_key is not None:
+            store_key = next((v for k, v in params.items() if k.lower() == "brq_websitekey"), None)
+            if not isinstance(store_key, str) or not hmac.compare_digest(
+                unquote_plus(store_key), self.store_key
+            ):
+                return False
+
+        fields = self._signed_fields(params)
+        if any(not isinstance(v, (str, int, float)) and v is not None for _, v in fields):
+            return False
+        if not hmac.compare_digest(provided, self._sign(fields)):
+            return False
+
+        return all(
+            _SIGNED_KEY.fullmatch(k) and not _FIELD_ASSIGNMENT.search(self._value(v))
+            for k, v in fields
+        )
 
     def compute_signature(self, params: Mapping[str, object]) -> str:
         """Compute the expected SHA-1 signature for a form-style push."""
+        return self._sign(self._signed_fields(params))
+
+    def _signed_fields(self, params: Mapping[str, object]) -> List[Tuple[str, object]]:
         decoded = [
             (k, unquote_plus(v) if isinstance(v, str) else v)
             for k, v in params.items()
@@ -48,7 +77,13 @@ class HttpPost:
             for k, v in decoded
             if any(k.lower().startswith(p) for p in self.INCLUDE_PREFIXES)
         ]
-        sorted_items = sorted(filtered, key=lambda pair: pair[0].lower())
-        sign_string = "".join(f"{k}={v if v is not None else ''}" for k, v in sorted_items)
+        return sorted(filtered, key=lambda pair: pair[0].lower())
+
+    def _sign(self, fields: List[Tuple[str, object]]) -> str:
+        sign_string = "".join(f"{k}={self._value(v)}" for k, v in fields)
         sign_string += self.secret_key
         return sha1(sign_string.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _value(value: object) -> str:
+        return "" if value is None else f"{value}"

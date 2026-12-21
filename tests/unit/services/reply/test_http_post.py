@@ -10,6 +10,7 @@ from buckaroo.services.reply.http_post import HttpPost
 
 
 SECRET = "secretkey"
+STORE = "storekey"
 
 
 def _sign(params: dict, secret: str = SECRET) -> str:
@@ -26,7 +27,7 @@ def _sign(params: dict, secret: str = SECRET) -> str:
 
 class TestComputeSignature:
     def test_sorts_keys_case_insensitively(self):
-        h = HttpPost(SECRET)
+        h = HttpPost(SECRET, store_key=STORE)
         params = {"brq_b": "2", "BRQ_a": "1"}
         assert (
             h.compute_signature(params)
@@ -34,25 +35,25 @@ class TestComputeSignature:
         )
 
     def test_excludes_brq_signature_field(self):
-        h = HttpPost(SECRET)
+        h = HttpPost(SECRET, store_key=STORE)
         params = {"brq_x": "1", "brq_signature": "deadbeef"}
         expected = sha1(f"brq_x=1{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
     def test_filters_to_brq_add_cust_prefixes_only(self):
-        h = HttpPost(SECRET)
+        h = HttpPost(SECRET, store_key=STORE)
         params = {"brq_a": "1", "add_b": "2", "cust_c": "3", "other_d": "4"}
         expected = sha1(f"add_b=2brq_a=1cust_c=3{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
     def test_url_decodes_values(self):
-        h = HttpPost(SECRET)
+        h = HttpPost(SECRET, store_key=STORE)
         params = {"brq_x": "hello+world"}
         expected = sha1(f"brq_x=hello world{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
     def test_handles_empty_value(self):
-        h = HttpPost(SECRET)
+        h = HttpPost(SECRET, store_key=STORE)
         params = {"brq_x": ""}
         expected = sha1(f"brq_x={SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
@@ -60,47 +61,131 @@ class TestComputeSignature:
 
 class TestValidate:
     def test_returns_true_for_valid_signature(self):
-        h = HttpPost(SECRET)
-        params = {"brq_amount": "10.00", "brq_invoicenumber": "INV-1"}
+        h = HttpPost(SECRET, store_key=STORE)
+        params = {"brq_amount": "10.00", "brq_invoicenumber": "INV-1", "brq_websitekey": STORE}
         params["brq_signature"] = _sign(params)
         assert h.validate(params) is True
 
     def test_returns_false_for_invalid_signature(self):
-        h = HttpPost(SECRET)
-        params = {"brq_amount": "10.00", "brq_signature": "not-a-real-sig"}
+        h = HttpPost(SECRET, store_key=STORE)
+        params = {"brq_amount": "10.00", "brq_websitekey": STORE, "brq_signature": "not-a-real-sig"}
         assert h.validate(params) is False
 
     def test_returns_false_when_signature_missing(self):
-        h = HttpPost(SECRET)
-        assert h.validate({"brq_amount": "10.00"}) is False
+        h = HttpPost(SECRET, store_key=STORE)
+        assert h.validate({"brq_amount": "10.00", "brq_websitekey": STORE}) is False
 
     def test_returns_false_when_signature_empty(self):
-        h = HttpPost(SECRET)
-        assert h.validate({"brq_amount": "10.00", "brq_signature": ""}) is False
+        h = HttpPost(SECRET, store_key=STORE)
+        params = {"brq_amount": "10.00", "brq_websitekey": STORE, "brq_signature": ""}
+        assert h.validate(params) is False
 
     def test_signature_field_lookup_is_case_insensitive(self):
-        h = HttpPost(SECRET)
-        params = {"brq_amount": "10.00"}
+        h = HttpPost(SECRET, store_key=STORE)
+        params = {"brq_amount": "10.00", "brq_websitekey": STORE}
         params["BRQ_SIGNATURE"] = _sign(params)
         assert h.validate(params) is True
 
     def test_uses_constant_time_compare(self):
-        h = HttpPost(SECRET)
-        params = {"brq_amount": "10.00"}
+        h = HttpPost(SECRET, store_key=STORE)
+        params = {"brq_amount": "10.00", "brq_websitekey": STORE}
         valid = _sign(params)
         params["brq_signature"] = "0" * len(valid)
         assert h.validate(params) is False
 
+    def test_returns_false_for_other_store(self):
+        params = {"brq_amount": "10.00", "brq_websitekey": "other-store"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
+    def test_returns_false_without_store_key(self):
+        params = {"brq_amount": "10.00"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
 
 class TestConstruction:
-    def test_rejects_empty_secret_key(self):
+    @pytest.mark.parametrize("secret_key", ["", "   ", None])
+    def test_rejects_empty_secret_key(self, secret_key):
         with pytest.raises(ValueError):
-            HttpPost("")
+            HttpPost(secret_key)
 
-    def test_rejects_whitespace_only_secret_key(self):
+    @pytest.mark.parametrize("store_key", ["", "   "])
+    def test_rejects_empty_store_key(self, store_key):
         with pytest.raises(ValueError):
-            HttpPost("   ")
+            HttpPost(SECRET, store_key=store_key)
 
-    def test_strips_secret_key(self):
-        h = HttpPost("  sec  ")
+    def test_strips_keys(self):
+        h = HttpPost("  sec  ", store_key="  store  ")
         assert h.secret_key == "sec"
+        assert h.store_key == "store"
+
+    def test_store_key_is_optional(self):
+        h = HttpPost(SECRET)
+        assert h.store_key is None
+        params = {"brq_amount": "10.00"}
+        params["brq_signature"] = _sign(params)
+        assert h.validate(params) is True
+
+
+def _validate(params: dict) -> bool:
+    params = {**params, "brq_websitekey": STORE}
+    params["brq_signature"] = _sign(params)
+    return HttpPost(SECRET, store_key=STORE).validate(params)
+
+
+class TestSignedFieldRules:
+    def test_rejects_value_with_field_assignment(self):
+        assert _validate({"add_note": "xbrq_amount=100.00", "brq_amount": "0.01"}) is False
+
+    def test_rejects_encoded_field_assignment_in_value(self):
+        params = {
+            "add_note": "xbrq_statuscode%3D190",
+            "brq_statuscode": "690",
+            "brq_websitekey": STORE,
+        }
+        params["brq_signature"] = _sign(
+            {"add_note": "xbrq_statuscode=190", "brq_statuscode": "690", "brq_websitekey": STORE}
+        )
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
+    def test_rejects_keys_differing_only_in_case(self):
+        assert (
+            _validate({"add_note": "x", "BRQ_STATUSCODE": "190", "brq_statuscode": "690"}) is False
+        )
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "add_note=x",
+            "brq_tbrq_statuscode",
+            "brq_xadd_note",
+            "add_xcust_name",
+            "brq_",
+            "brq_amount\n",
+            "brq_n\u00e4me",
+        ],
+    )
+    def test_rejects_malformed_signed_key(self, key):
+        assert _validate({key: "190", "brq_amount": "10.00"}) is False
+
+    def test_rules_apply_without_store_key(self):
+        params = {"add_note": "xbrq_amount=100.00", "brq_amount": "0.01"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET).validate(params) is False
+
+    def test_rejects_non_string_value(self):
+        assert _validate({"brq_amount": ["10.00"], "brq_statuscode": "190"}) is False
+
+    def test_accepts_ordinary_values(self):
+        params = {
+            "ADD_order_source": "web",
+            "add_note": "size=large; colour=blue",
+            "brq_amount": "10.00",
+            "brq_customer_name": "brq_ Customer & Co",
+            "brq_payer_hash": "dGVzdA==",
+            "brq_statuscode": "190",
+            "brq_statusmessage": "",
+            "CUST_CustomerBillingCompany": "Example add_ventures",
+        }
+        assert _validate(params) is True

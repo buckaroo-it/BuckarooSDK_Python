@@ -17,6 +17,13 @@ from urllib.parse import unquote_plus
 _SIGNED_KEY = re.compile(r"(brq|add|cust)_(?!\w*(brq|add|cust)_)\w+", re.IGNORECASE | re.ASCII)
 _FIELD_ASSIGNMENT = re.compile(r"(brq|add|cust)_\w+=", re.IGNORECASE | re.ASCII)
 
+# The payment link of Pay Per Email and PayLink: a URL whose only parameter is the transaction key.
+_PAY_LINK_KEY = re.compile(r"brq_service_[a-z0-9]+_paylink", re.IGNORECASE | re.ASCII)
+_PAY_LINK_VALUE = re.compile(
+    r"https://[a-z0-9.-]+(:[0-9]+)?/[^\s?#=]*\?brq_paydirect_trx=[a-f0-9]{32}",
+    re.IGNORECASE | re.ASCII,
+)
+
 
 class HttpPost:
     """Verify SHA-1 signatures on form-style Buckaroo pushes."""
@@ -57,10 +64,7 @@ class HttpPost:
         if not hmac.compare_digest(provided, self._sign(fields)):
             return False
 
-        return all(
-            _SIGNED_KEY.fullmatch(k) and not _FIELD_ASSIGNMENT.search(self._value(v))
-            for k, v in fields
-        )
+        return all(self._is_valid_field(k, self._value(v)) for k, v in fields)
 
     def compute_signature(self, params: Mapping[str, object]) -> str:
         """Compute the expected SHA-1 signature for a form-style push."""
@@ -83,6 +87,14 @@ class HttpPost:
         sign_string = "".join(f"{k}={self._value(v)}" for k, v in fields)
         sign_string += self.secret_key
         return sha1(sign_string.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _is_valid_field(key: str, value: str) -> bool:
+        if not _SIGNED_KEY.fullmatch(key):
+            return False
+        if not _FIELD_ASSIGNMENT.search(value):
+            return True
+        return bool(_PAY_LINK_KEY.fullmatch(key) and _PAY_LINK_VALUE.fullmatch(value))
 
     @staticmethod
     def _value(value: object) -> str:

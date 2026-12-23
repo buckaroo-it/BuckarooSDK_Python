@@ -130,6 +130,27 @@ response = (
 
 Service codes for every payment method are listed in the [API reference](https://docs.buckaroo.io/reference).
 
+### Validating a push or return
+
+Buckaroo sends the result of a payment to your push URL and return URL. Validate a form reply with your Store key and Secret key, and pass the values as your web framework delivers them:
+
+```python
+from buckaroo.models.payment_response import PaymentResponse
+from buckaroo.services.reply import HttpPost
+
+if not HttpPost("SECRET_KEY", store_key="STORE_KEY").validate(params):
+    raise ValueError("invalid reply")
+
+# Request the status from Buckaroo before you update the order
+answer = client.http_client.get(f"/json/Transaction/Status/{params['brq_transactions']}")
+payment = PaymentResponse(answer.to_dict())
+
+if payment.is_successful():
+    print("paid:", payment.invoice, payment.amount_debit, payment.currency)
+```
+
+Treat a valid reply as a signal that something changed, not as the result itself. Take the status, invoice number and amount from the answer to the status request, and compare them with your order.
+
 ---
 
 ## Buckaroo solutions

@@ -16,10 +16,16 @@ from enum import Enum
 from dataclasses import dataclass
 
 
-# "pin" is also part of ordinary words such as "shipping", so a name must end in it
-# or have it as a separate part, and in free text a digit must follow it.
-_PIN_NAME = re.compile(r"pin$|(^|[_\W])pin[_\W]")
-_PIN_TEXT = re.compile(r"pin\W{0,5}\d")
+# "pin" is also part of ordinary words such as "shipping". A name must end in it or
+# have it as a separate part ("cardPinValue"), and a text must give it a value.
+_CAMEL_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_PIN_NAME = re.compile(r"pin$|(^|[_\W])pin[_\W\d]", re.IGNORECASE)
+_PIN_TEXT = re.compile(
+    r"pin[\"']?\s*[:=]\W{0,3}\d"  # IntersolvePIN=1234
+    r"|(\b|_)pin([\s_-]?(code|number))?\W{0,5}\d"  # PIN 1234, PIN code: 1234
+    r"|pin[\"']\s*,\s*[\"']value[\"']\s*:",  # "Name": "IntersolvePIN", "Value": ...
+    re.IGNORECASE,
+)
 
 
 class LogLevel(Enum):
@@ -140,13 +146,15 @@ class BuckarooLoggingObserver:
 
     def _is_sensitive_name(self, name: str) -> bool:
         """Check if the name of a field, parameter or setting is sensitive."""
-        name = name.lower()
-        return any(s in name for s in self._sensitive_fields) or bool(_PIN_NAME.search(name))
+        lowered = name.lower()
+        return any(s in lowered for s in self._sensitive_fields) or bool(
+            _PIN_NAME.search(_CAMEL_CASE.sub("_", name))
+        )
 
     def _is_sensitive_text(self, text: str) -> bool:
         """Check if a text value may contain sensitive data."""
-        text = text.lower()
-        return any(s in text for s in self._sensitive_fields) or bool(_PIN_TEXT.search(text))
+        lowered = text.lower()
+        return any(s in lowered for s in self._sensitive_fields) or bool(_PIN_TEXT.search(text))
 
     def _is_sensitive_parameter_pair(self, data: dict) -> bool:
         """Check if a dict is a Buckaroo Name/Value pair where Name is sensitive."""
@@ -187,6 +195,13 @@ class BuckarooLoggingObserver:
             return data
         else:
             return data
+
+    def _mask_setting_value(self, value: Any) -> Any:
+        """Mask a setting value, or leave it out when it cannot be masked."""
+        try:
+            return self._mask_sensitive_data(value)
+        except Exception:
+            return "***VALUE_OMITTED***"
 
     def _format_json(self, data: Any) -> str:
         """Format data as pretty JSON string."""
@@ -348,8 +363,7 @@ class BuckarooLoggingObserver:
             log_message.append(f"Currency: {currency}")
 
         if kwargs:
-            masked_kwargs = self._mask_sensitive_data(kwargs)
-            log_message.append(f"Details: {self._format_json(masked_kwargs)}")
+            log_message.append(f"Details: {self._format_json(kwargs)}")
 
         self.logger.info("\n".join(log_message))
 
@@ -371,8 +385,8 @@ class BuckarooLoggingObserver:
         log_message = [
             "CONFIG CHANGE",
             f"Parameter: {config_name}",
-            f"Old Value: {self._mask_sensitive_data(old_value)}",
-            f"New Value: {self._mask_sensitive_data(new_value)}",
+            f"Old Value: {self._mask_setting_value(old_value)}",
+            f"New Value: {self._mask_setting_value(new_value)}",
         ]
 
         if kwargs:

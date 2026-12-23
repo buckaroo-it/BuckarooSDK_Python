@@ -20,7 +20,17 @@ SENSITIVE_NAMES = [
     "FashionChequePIN",
     "card_pin",
     "pin_code",
+    "PinCode",
+    "pinNumber",
+    "cardPinValue",
+    "pin2",
     "TCSValidationCode",
+    "validation_code",
+    "security_code",
+    "voucher_code",
+    "payment_data",
+    "storeKey",
+    "accountNumber",
     "EncryptedSecurityCode",
     "SecurityCode",
     "SessionId",
@@ -29,7 +39,15 @@ SENSITIVE_NAMES = [
     "PaymentData",
     "secretKey",
 ]
-ORDINARY_NAMES = ["shippingMethod", "ShippingCustomer", "Mapping", "CountryCode", "ServiceCode"]
+ORDINARY_NAMES = [
+    "shippingMethod",
+    "ShippingCustomer",
+    "Mapping",
+    "pinnedItem",
+    "spinRate",
+    "CountryCode",
+    "ServiceCode",
+]
 
 
 def _observer(mask=True):
@@ -68,12 +86,25 @@ def test_ordinary_name_is_not_masked(name):
     assert _observer()._mask_sensitive_data(_payment_body(name)) == _payment_body(name)
 
 
-@pytest.mark.parametrize("text", ["PIN: 1234", "IntersolvePIN=1234", '{"PIN": "1234"}'])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PIN: 1234",
+        "PIN 1234",
+        "PIN code: 1234",
+        "intersolvepin=1234",
+        "IntersolvePIN=1234",
+        '{"PIN": "1234"}',
+        '{"Name": "IntersolvePIN", "Value": "1234"}',
+    ],
+)
 def test_text_with_pin_is_redacted(text):
     assert _observer()._mask_sensitive_data(text) == "***POTENTIALLY_SENSITIVE***"
 
 
-@pytest.mark.parametrize("text", ["Shipping 5 boxes", "Pay by PIN at the counter"])
+@pytest.mark.parametrize(
+    "text", ["Shipping 5 boxes", "Hairpin 5 pieces", "Pay by PIN at the counter"]
+)
 def test_ordinary_text_is_kept(text):
     assert _observer()._mask_sensitive_data(text) == text
 
@@ -104,3 +135,15 @@ def test_config_change_keeps_values_when_ordinary_or_masking_is_off(caplog):
 
     assert "Old Value: 10\nNew Value: 30" in caplog.records[0].getMessage()
     assert "Old Value: old-value\nNew Value: new-value" in caplog.records[1].getMessage()
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_value_that_cannot_be_masked_is_left_out(caplog, container):
+    value = container([{1: "x", "token": SECRET}])
+    with caplog.at_level("INFO", logger="buckaroo_sdk"):
+        _observer().log_payment_operation("pay", "ideal", details=value)
+        _observer().log_config_change("setting", value, "new")
+
+    assert SECRET not in caplog.text
+    assert "***BODY_OMITTED***" in caplog.records[0].getMessage()
+    assert "Old Value: ***VALUE_OMITTED***\nNew Value: new" in caplog.records[1].getMessage()

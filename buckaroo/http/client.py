@@ -17,7 +17,7 @@ import uuid
 from ..config.buckaroo_config import BuckarooConfig
 from ..exceptions._authentication_error import AuthenticationError
 from ..exceptions._buckaroo_error import BuckarooError
-from .strategies import HttpStrategyFactory, HttpResponse
+from .strategies import HttpStrategy, HttpStrategyFactory, HttpResponse
 
 
 class BuckarooHttpClient:
@@ -160,6 +160,7 @@ class BuckarooHttpClient:
             auth_headers["Culture"] = culture
 
         try:
+            HttpStrategy.check_headers(auth_headers)
             http_response = self.http_strategy.request(
                 method=method,
                 url=url,

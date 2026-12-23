@@ -4,6 +4,7 @@ Public API:
 
     from buckaroo import Buckaroo, BuckarooClient
     from buckaroo import BuckarooError, AuthenticationError, ParameterValidationError, BuckarooApiError
+    from buckaroo import BuckarooTimeoutError
 """
 
 from buckaroo._version import VERSION
@@ -12,7 +13,7 @@ from buckaroo._buckaroo_client import BuckarooClient
 from buckaroo.exceptions._buckaroo_error import BuckarooError
 from buckaroo.exceptions._authentication_error import AuthenticationError
 from buckaroo.exceptions._parameter_validation_error import ParameterValidationError
-from buckaroo.http.client import BuckarooApiError
+from buckaroo.http.client import BuckarooApiError, BuckarooTimeoutError
 
 __version__ = VERSION
 
@@ -24,4 +25,5 @@ __all__ = [
     "AuthenticationError",
     "ParameterValidationError",
     "BuckarooApiError",
+    "BuckarooTimeoutError",
 ]

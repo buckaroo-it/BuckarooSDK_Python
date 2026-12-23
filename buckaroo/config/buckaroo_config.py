@@ -37,7 +37,8 @@ class BuckarooConfig:
         environment (Environment): The API environment (test/live).
         api_version (ApiVersion): The API version to use.
         timeout (int): Request timeout in seconds.
-        retry_attempts (int): Number of retry attempts for failed requests.
+        retry_attempts (int): Number of retry attempts. Applies to GET requests and to
+            requests that could not connect. A POST that was sent is never repeated.
         retry_delay (float): Delay between retry attempts in seconds.
         logging_enabled (bool): Whether to enable SDK logging.
         verify_ssl (bool): Whether to verify SSL certificates.

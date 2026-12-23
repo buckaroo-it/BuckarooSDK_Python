@@ -27,7 +27,7 @@ class BuckarooHttpClient:
     This class handles all HTTP communication with the Buckaroo API, including:
     - HMAC authentication
     - Request/response handling
-    - Retry logic
+    - Retry logic (GET only; a POST that may have reached the gateway is never re-sent)
     - Error handling
 
     Uses a strategy pattern to support different HTTP implementations
@@ -170,6 +170,8 @@ class BuckarooHttpClient:
             )
         except (AuthenticationError, BuckarooApiError):
             raise
+        except TimeoutError as e:
+            raise BuckarooTimeoutError(f"Request failed: {e}") from e
         except Exception as e:
             raise BuckarooApiError(f"Request failed: {e}") from e
 
@@ -336,3 +338,12 @@ class BuckarooApiError(BuckarooError):
     def error_data(self) -> Dict[str, Any]:
         """Get the error data if available."""
         return self.response.data if self.response else {}
+
+
+class BuckarooTimeoutError(BuckarooApiError):
+    """Raised when a request was sent and no response arrived within the timeout.
+
+    The outcome is unknown: the gateway may have processed the request. A POST
+    is not sent again by the SDK, so check the transaction status before
+    repeating a payment, refund or capture.
+    """

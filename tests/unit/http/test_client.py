@@ -25,6 +25,7 @@ from buckaroo.config.buckaroo_config import BuckarooConfig
 from buckaroo.exceptions._authentication_error import AuthenticationError
 from buckaroo.http.client import BuckarooApiError
 from buckaroo.http.client import BuckarooHttpClient
+from buckaroo.http.client import BuckarooTimeoutError
 from tests.support.mock_buckaroo import MockBuckaroo
 from tests.support.mock_request import BuckarooMockRequest
 from tests.support.recording_mock import RecordingMock
@@ -641,6 +642,8 @@ class TestStrategyExceptionMapping:
 
         assert isinstance(exc.value.__cause__, TimeoutError)
         assert "Request failed" in str(exc.value)
+        # A timeout is distinguishable: the request may have been processed.
+        assert isinstance(exc.value, BuckarooTimeoutError)
 
     def test_connection_exception_becomes_buckaroo_api_error(self):
         mock = MockBuckaroo()
@@ -656,6 +659,7 @@ class TestStrategyExceptionMapping:
 
         assert isinstance(exc.value.__cause__, ConnectionError)
         assert "Request failed" in str(exc.value)
+        assert not isinstance(exc.value, BuckarooTimeoutError)
 
     def test_authentication_error_from_strategy_propagates_unchanged(self):
         original = AuthenticationError("strategy-side auth failure")

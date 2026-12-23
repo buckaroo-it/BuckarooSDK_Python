@@ -189,3 +189,41 @@ class TestSignedFieldRules:
             "CUST_CustomerBillingCompany": "Example add_ventures",
         }
         assert _validate(params) is True
+
+
+class TestPayLink:
+    KEY = "brq_SERVICE_payperemail_PayLink"
+    TRX = "49751721149C447D8F22DE9499DAB0AB"
+    LINK = f"https://testcheckout.buckaroo.nl/html/?brq_paydirect_trx={TRX}"
+
+    @pytest.mark.parametrize(
+        "key", [KEY, "BRQ_SERVICE_PAYPEREMAIL_PAYLINK", "brq_service_x_paylink"]
+    )
+    def test_accepts_pay_link(self, key):
+        assert _validate({key: self.LINK, "brq_statuscode": "190"}) is True
+
+    def test_rejects_changed_pay_link(self):
+        params = {self.KEY: self.LINK, "brq_websitekey": STORE}
+        params["brq_signature"] = _sign(params)
+        params[self.KEY] = self.LINK.replace(self.TRX, "0" * 32)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
+    @pytest.mark.parametrize("key", ["add_note", "brq_description", "brq_service_ideal_link"])
+    def test_rejects_pay_link_in_other_field(self, key):
+        assert _validate({key: self.LINK, "brq_statuscode": "190"}) is False
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            f"{LINK}brq_statuscode=190",
+            f"{LINK}&brq_statuscode=190",
+            f"{LINK}\n",
+            f"x{LINK}",
+            LINK.replace("https", "http"),
+            LINK[:-1],
+            LINK.replace("/html/", "/brq_amount=1/"),
+            LINK.replace("brq_paydirect_trx", "brq_statuscode"),
+        ],
+    )
+    def test_rejects_other_value_in_pay_link_field(self, value):
+        assert _validate({self.KEY: value, "brq_statuscode": "690"}) is False

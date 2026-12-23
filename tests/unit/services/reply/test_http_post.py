@@ -46,10 +46,11 @@ class TestComputeSignature:
         expected = sha1(f"add_b=2brq_a=1cust_c=3{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
-    def test_url_decodes_values(self):
+    @pytest.mark.parametrize("value", ["hello+world", "hello world", "100%25", "50% off"])
+    def test_signs_values_as_given(self, value):
         h = HttpPost(SECRET, store_key=STORE)
-        params = {"brq_x": "hello+world"}
-        expected = sha1(f"brq_x=hello world{SECRET}".encode("utf-8")).hexdigest()
+        params = {"brq_x": value}
+        expected = sha1(f"brq_x={value}{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
     def test_handles_empty_value(self):
@@ -100,6 +101,40 @@ class TestValidate:
 
     def test_returns_false_without_store_key(self):
         params = {"brq_amount": "10.00"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
+
+class TestValuesAsReceived:
+    @pytest.mark.parametrize("value", ["a+b", "50%25", "%41", "50% off", "a b", "caf\u00e9"])
+    def test_accepts_signed_value(self, value):
+        params = {"brq_description": value, "brq_websitekey": STORE}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is True
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("brq_transactions", "AB%431"),
+            ("brq_invoicenumber", "INV%2D1"),
+            ("brq_description", "two+words"),
+            ("brq_websitekey", "store%6Bey"),
+        ],
+    )
+    def test_rejects_value_encoded_again(self, field, value):
+        params = {
+            "brq_description": "two words",
+            "brq_invoicenumber": "INV-1",
+            "brq_transactions": "ABC1",
+            "brq_websitekey": STORE,
+        }
+        params["brq_signature"] = _sign(params)
+        h = HttpPost(SECRET, store_key=STORE)
+        assert h.validate(params) is True
+        assert h.validate({**params, field: value}) is False
+
+    def test_rejects_non_ascii_store_key(self):
+        params = {"brq_amount": "10.00", "brq_websitekey": "st\u00f6re"}
         params["brq_signature"] = _sign(params)
         assert HttpPost(SECRET, store_key=STORE).validate(params) is False
 

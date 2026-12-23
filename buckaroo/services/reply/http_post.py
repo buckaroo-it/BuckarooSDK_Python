@@ -4,6 +4,9 @@ Mirrors PHP ``Handlers/Reply/HttpPost.php``. Buckaroo signs form-style push
 notifications with a SHA-1 digest over the sorted ``brq_*`` / ``add_*`` /
 ``cust_*`` parameters concatenated with the merchant secret key, delivered
 in the ``brq_signature`` field of the form body.
+
+Pass the values as the web framework delivers them, URL-decoded exactly once.
+The signature is computed over the values as given.
 """
 
 from __future__ import annotations
@@ -12,7 +15,6 @@ import hmac
 import re
 from hashlib import sha1
 from typing import List, Mapping, Optional, Tuple
-from urllib.parse import unquote_plus
 
 _SIGNED_KEY = re.compile(r"(brq|add|cust)_(?!\w*(brq|add|cust)_)\w+", re.IGNORECASE | re.ASCII)
 _FIELD_ASSIGNMENT = re.compile(r"(brq|add|cust)_\w+=", re.IGNORECASE | re.ASCII)
@@ -54,7 +56,7 @@ class HttpPost:
         if self.store_key is not None:
             store_key = next((v for k, v in params.items() if k.lower() == "brq_websitekey"), None)
             if not isinstance(store_key, str) or not hmac.compare_digest(
-                unquote_plus(store_key), self.store_key
+                store_key.encode("utf-8"), self.store_key.encode("utf-8")
             ):
                 return False
 
@@ -71,15 +73,11 @@ class HttpPost:
         return self._sign(self._signed_fields(params))
 
     def _signed_fields(self, params: Mapping[str, object]) -> List[Tuple[str, object]]:
-        decoded = [
-            (k, unquote_plus(v) if isinstance(v, str) else v)
-            for k, v in params.items()
-            if k.lower() != self.SIGNATURE_FIELD
-        ]
         filtered = [
             (k, v)
-            for k, v in decoded
-            if any(k.lower().startswith(p) for p in self.INCLUDE_PREFIXES)
+            for k, v in params.items()
+            if k.lower() != self.SIGNATURE_FIELD
+            and any(k.lower().startswith(p) for p in self.INCLUDE_PREFIXES)
         ]
         return sorted(filtered, key=lambda pair: pair[0].lower())
 

@@ -222,7 +222,11 @@ class BuckarooResponse:
 
     @property
     def success(self) -> bool:
-        """Check if the request was successful."""
+        """Check if the HTTP request returned 2xx.
+
+        HTTP-level only: a failed, rejected or cancelled payment also answers
+        2xx. Use :meth:`is_successful_payment` for the payment outcome.
+        """
         return 200 <= self.status_code < 300
 
     @property

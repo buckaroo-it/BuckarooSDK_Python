@@ -306,6 +306,90 @@ def test_payment_response_parses_basic_fields():
     assert resp.to_dict()["status_code"] == 200
 
 
+# --- Convenience fields read from the response itself ---
+
+
+def _api_response(code, http_status=200, **data):
+    """Envelope as ``BuckarooResponse.to_dict()`` produces it: no convenience keys."""
+    body = {
+        "Key": "TXKEY123",
+        "Status": {
+            "Code": {"Code": code, "Description": "Code description"},
+            "SubCode": {"Code": "S001", "Description": "Sub code description"},
+        },
+    }
+    body.update(data)
+    return PaymentResponse(
+        {
+            "status_code": http_status,
+            "success": 200 <= http_status < 300,
+            "headers": {},
+            "data": body,
+        }
+    )
+
+
+def test_is_successful_true_for_http_2xx_with_status_190():
+    resp = _api_response(190)
+    assert resp.is_successful() is True
+    assert resp.is_successful_payment is True
+
+
+@pytest.mark.parametrize(
+    "code", [*PENDING_CODES, *FAILED_CODES, *CANCELLED_CODES, 0, 999, "190", None]
+)
+def test_is_successful_false_for_any_other_status(code):
+    resp = _api_response(code)
+    assert resp.success is True  # HTTP-level only
+    assert resp.is_successful() is False
+
+
+def test_is_successful_false_when_http_call_failed():
+    assert _api_response(190, http_status=500).is_successful() is False
+
+
+def test_is_successful_false_without_status():
+    resp = PaymentResponse({"status_code": 200, "success": True, "data": {"Key": "K"}})
+    assert resp.is_successful() is False
+    assert resp.buckaroo_status_code is None
+    assert resp.buckaroo_status_message is None
+
+
+def test_convenience_fields_are_filled_from_the_response():
+    resp = _api_response(
+        791, RequiredAction={"Name": "Redirect", "RedirectURL": "https://pay.example/r"}
+    )
+    assert resp.transaction_key == "TXKEY123"
+    assert resp.buckaroo_status_code == 791
+    assert resp.buckaroo_status_message == "Sub code description"
+    assert resp.redirect_url == "https://pay.example/r"
+
+
+def test_status_message_falls_back_to_code_description():
+    resp = _api_response(490, Status={"Code": {"Code": 490, "Description": "Failed"}})
+    assert resp.buckaroo_status_code == 490
+    assert resp.buckaroo_status_message == "Failed"
+
+
+def test_redirect_url_is_none_without_required_action():
+    assert _api_response(190).redirect_url is None
+
+
+def test_envelope_values_take_precedence_over_parsed_ones():
+    resp = PaymentResponse(
+        {
+            "status_code": 200,
+            "success": True,
+            "transaction_key": "explicit",
+            "buckaroo_status_code": 490,
+            "data": {"Key": "K", "Status": {"Code": {"Code": 190}}},
+        }
+    )
+    assert resp.transaction_key == "explicit"
+    assert resp.buckaroo_status_code == 490
+    assert resp.is_successful() is False
+
+
 # --- Status predicates parametrised over enum ---
 
 

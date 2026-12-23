@@ -142,12 +142,17 @@ if not HttpPost("SECRET_KEY", store_key="STORE_KEY").validate(params):
     raise ValueError("invalid reply")
 
 # Request the status from Buckaroo before you update the order
-answer = client.http_client.get(f"/json/Transaction/Status/{params['brq_transactions']}")
+fields = {name.lower(): value for name, value in params.items()}
+answer = client.http_client.get(f"/json/Transaction/Status/{fields['brq_transactions']}")
 payment = PaymentResponse(answer.to_dict())
 
-if payment.is_successful():
+if payment.is_successful() and payment.amount_debit:
     print("paid:", payment.invoice, payment.amount_debit, payment.currency)
+elif payment.is_successful() and payment.amount_credit:
+    print("refunded:", payment.invoice, payment.amount_credit, payment.currency)
 ```
+
+The names of the reply fields can be in capitals, depending on your settings in the Plaza. Buckaroo also sends a push for a refund, which has status 190 too.
 
 Treat a valid reply as a signal that something changed, not as the result itself. Take the status, invoice number and amount from the answer to the status request, and compare them with your order.
 

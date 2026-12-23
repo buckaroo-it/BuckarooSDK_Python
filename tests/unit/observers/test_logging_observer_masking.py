@@ -21,6 +21,14 @@ SENSITIVE_NAMES = [
     "card_pin",
     "pin_code",
     "PinCode",
+    "xpincode",
+    "PINValue",
+    "client_secret",
+    "clientSecret",
+    "expiry_date",
+    "encrypted_card_data",
+    "x-session-id",
+    "X-Buckaroo-Store-Key",
     "pinNumber",
     "cardPinValue",
     "pin2",
@@ -96,6 +104,11 @@ def test_ordinary_name_is_not_masked(name):
         "IntersolvePIN=1234",
         '{"PIN": "1234"}',
         '{"Name": "IntersolvePIN", "Value": "1234"}',
+        '{"Name": "IntersolvePIN", "GroupType": "", "GroupID": "", "Value": "1234"}',
+        "Parameter(name='IntersolvePIN', value='1234')",
+        '{"cardPinValue": "1234"}',
+        "PINValue=1234",
+        "securitycode=1234",
     ],
 )
 def test_text_with_pin_is_redacted(text):
@@ -103,7 +116,8 @@ def test_text_with_pin_is_redacted(text):
 
 
 @pytest.mark.parametrize(
-    "text", ["Shipping 5 boxes", "Hairpin 5 pieces", "Pay by PIN at the counter"]
+    "text",
+    ["Shipping 5 boxes", "Hairpin 5 pieces", "PayWithSecurityCode", "Pay by PIN at the counter"],
 )
 def test_ordinary_text_is_kept(text):
     assert _observer()._mask_sensitive_data(text) == text
@@ -147,3 +161,17 @@ def test_value_that_cannot_be_masked_is_left_out(caplog, container):
     assert SECRET not in caplog.text
     assert "***BODY_OMITTED***" in caplog.records[0].getMessage()
     assert "Old Value: ***VALUE_OMITTED***\nNew Value: new" in caplog.records[1].getMessage()
+
+
+class _Settings:
+    def __repr__(self):
+        return f"Settings(password={SECRET})"
+
+
+@pytest.mark.parametrize("value", [_Settings(), [_Settings()], {"nested": (_Settings(),)}])
+def test_config_change_does_not_print_an_object_with_sensitive_data(caplog, value):
+    with caplog.at_level("INFO", logger="buckaroo_sdk"):
+        _observer().log_config_change("setting", value, None)
+
+    assert SECRET not in caplog.text
+    assert "New Value: None" in caplog.text

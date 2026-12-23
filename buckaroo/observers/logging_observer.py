@@ -18,14 +18,17 @@ from dataclasses import dataclass
 
 # "pin" is also part of ordinary words such as "shipping". A name must end in it or
 # have it as a separate part ("cardPinValue"), and a text must give it a value.
-_CAMEL_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_CAMEL_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _PIN_NAME = re.compile(r"pin$|(^|[_\W])pin[_\W\d]", re.IGNORECASE)
 _PIN_TEXT = re.compile(
     r"pin[\"']?\s*[:=]\W{0,3}\d"  # IntersolvePIN=1234
-    r"|(\b|_)pin([\s_-]?(code|number))?\W{0,5}\d"  # PIN 1234, PIN code: 1234
-    r"|pin[\"']\s*,\s*[\"']value[\"']\s*:",  # "Name": "IntersolvePIN", "Value": ...
+    r"|(\b|_)pin([\s_-]?(code|number|value))?\W{0,5}\d"  # PIN 1234, PIN code: 1234
+    r"|name[\"']?\s*[:=]\s*[\"'][^\"']*pin[\"']",  # "Name": "IntersolvePIN", "Value": ...
     re.IGNORECASE,
 )
+
+# An action name that contains a sensitive name but no sensitive data.
+_ACTION_NAME = "paywithsecuritycode"
 
 
 class LogLevel(Enum):
@@ -97,6 +100,10 @@ class BuckarooLoggingObserver:
             "pan",
             "expirydate",
             "encryptedcarddata",
+            "encrypted_card_data",
+            "expiry_date",
+            "client_secret",
+            "clientsecret",
             "secretkey",
             "storekey",
             "accountnumber",
@@ -146,15 +153,17 @@ class BuckarooLoggingObserver:
 
     def _is_sensitive_name(self, name: str) -> bool:
         """Check if the name of a field, parameter or setting is sensitive."""
-        lowered = name.lower()
+        lowered = name.lower().replace("-", "_")
         return any(s in lowered for s in self._sensitive_fields) or bool(
             _PIN_NAME.search(_CAMEL_CASE.sub("_", name))
         )
 
     def _is_sensitive_text(self, text: str) -> bool:
         """Check if a text value may contain sensitive data."""
-        lowered = text.lower()
-        return any(s in lowered for s in self._sensitive_fields) or bool(_PIN_TEXT.search(text))
+        lowered = text.lower().replace(_ACTION_NAME, "")
+        return any(s in lowered for s in self._sensitive_fields) or bool(
+            _PIN_TEXT.search(_CAMEL_CASE.sub("_", text))
+        )
 
     def _is_sensitive_parameter_pair(self, data: dict) -> bool:
         """Check if a dict is a Buckaroo Name/Value pair where Name is sensitive."""
@@ -198,8 +207,14 @@ class BuckarooLoggingObserver:
 
     def _mask_setting_value(self, value: Any) -> Any:
         """Mask a setting value, or leave it out when it cannot be masked."""
+        if not self.config.mask_sensitive_data:
+            return value
         try:
-            return self._mask_sensitive_data(value)
+            if not isinstance(value, (dict, list, tuple)):
+                return self._mask_sensitive_data(str(value))
+            masked = self._mask_sensitive_data(value)
+            json.dumps(masked)  # fails when it holds an object that was not checked
+            return masked
         except Exception:
             return "***VALUE_OMITTED***"
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hmac
 import re
+import warnings
 from hashlib import sha1
 from typing import List, Mapping, Optional, Tuple
 
@@ -28,7 +29,11 @@ _PAY_LINK_VALUE = re.compile(
 
 
 class HttpPost:
-    """Verify SHA-1 signatures on form-style Buckaroo pushes."""
+    """Verify SHA-1 signatures on form-style Buckaroo pushes.
+
+    Pass ``store_key`` to check that a reply belongs to your website. Leaving it
+    out is deprecated: it will be required in the next major version.
+    """
 
     SIGNATURE_FIELD = "brq_signature"
     INCLUDE_PREFIXES = ("add_", "brq_", "cust_")
@@ -38,6 +43,14 @@ class HttpPost:
             raise ValueError("Secret key must be provided")
         if store_key is not None and not store_key.strip():
             raise ValueError("Store key must be provided")
+        if store_key is None:
+            # FutureWarning: Python hides a DeprecationWarning in most applications.
+            warnings.warn(
+                "HttpPost without store_key does not check the website key of a reply. "
+                "Pass store_key; it will be required in the next major version.",
+                FutureWarning,
+                stacklevel=2,
+            )
         self.secret_key = secret_key.strip()
         self.store_key = store_key.strip() if store_key is not None else None
 

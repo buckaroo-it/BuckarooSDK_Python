@@ -16,8 +16,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac as _hmac
+import re
 from typing import Optional, Union
 from urllib.parse import quote
+
+_TIMESTAMP = re.compile(r"[0-9]{10}")
 
 
 class Json:
@@ -48,6 +51,8 @@ class Json:
         provided_hash = parts[1]
         nonce = parts[2]
         timestamp = parts[3]
+        if not _TIMESTAMP.fullmatch(timestamp):
+            return False
 
         content_b64 = self._md5_b64(body)
         encoded_url = self._encode_url(uri)

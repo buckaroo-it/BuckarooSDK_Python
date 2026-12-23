@@ -6,6 +6,10 @@ Validates the inverse of :meth:`BuckarooHttpClient._generate_hmac_signature`
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+
 import pytest
 
 from buckaroo.config.buckaroo_config import BuckarooConfig
@@ -21,6 +25,13 @@ def _build_valid_header(method: str, url: str, body: str = "") -> str:
     """Generate a real Authorization header using the SDK's HMAC generator."""
     client = BuckarooHttpClient(STORE, SECRET, BuckarooConfig())
     return client._generate_hmac_signature(method, url, body)["Authorization"]
+
+
+def _build_header_with(nonce: str, timestamp: str, url: str) -> str:
+    """Sign an empty POST with a chosen nonce and timestamp."""
+    signing_string = f"{STORE}POST{Json._encode_url(url)}{timestamp}{nonce}"
+    digest = hmac.new(SECRET.encode(), signing_string.encode(), hashlib.sha256).digest()
+    return f"hmac {STORE}:{base64.b64encode(digest).decode()}:{nonce}:{timestamp}"
 
 
 class TestValidate:
@@ -82,6 +93,38 @@ class TestValidate:
 
     def test_rejects_none_header(self):
         assert Json(STORE, SECRET).validate(None, "/x", "POST", "") is False
+
+    def test_accepts_ten_digit_timestamp(self):
+        url = "https://shop.example/push"
+        header = _build_header_with("nonce123", "1700000000", url)
+        assert Json(STORE, SECRET).validate(header, url, "POST", "") is True
+
+    @pytest.mark.parametrize(
+        "timestamp",
+        [
+            "",
+            "170000000",
+            "17000000001",
+            "1700000000n",
+            "1700000000\n",
+            " 1700000000",
+            "+170000000",
+            "170000000.",
+            "\u0661700000000",
+        ],
+    )
+    def test_rejects_other_timestamp_formats(self, timestamp):
+        url = "https://shop.example/push"
+        header = _build_header_with("nonce123", timestamp, url)
+        assert Json(STORE, SECRET).validate(header, url, "POST", "") is False
+
+    def test_rejects_characters_moved_between_nonce_and_timestamp(self):
+        url = "https://shop.example/push"
+        header = _build_header_with("nonce123", "1700000000", url)
+        prefix = header.rsplit(":", 2)[0]
+        validator = Json(STORE, SECRET)
+        assert validator.validate(f"{prefix}:once123:1700000000n", url, "POST", "") is False
+        assert validator.validate(f"{prefix}:0nonce123:170000000", url, "POST", "") is False
 
 
 class TestConstruction:

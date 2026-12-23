@@ -9,10 +9,17 @@ and stdout logging with configurable log levels and formats.
 import logging
 import json
 import os
+import re
 import sys
 from typing import Optional, Dict, Any
 from enum import Enum
 from dataclasses import dataclass
+
+
+# "pin" is also part of ordinary words such as "shipping", so a name must end in it
+# or have it as a separate part, and in free text a digit must follow it.
+_PIN_NAME = re.compile(r"pin$|(^|[_\W])pin[_\W]")
+_PIN_TEXT = re.compile(r"pin\W{0,5}\d")
 
 
 class LogLevel(Enum):
@@ -84,6 +91,21 @@ class BuckarooLoggingObserver:
             "pan",
             "expirydate",
             "encryptedcarddata",
+            "secretkey",
+            "storekey",
+            "accountnumber",
+            "security_code",
+            "securitycode",
+            "validation_code",
+            "validationcode",
+            "voucher_code",
+            "vouchercode",
+            "pin_code",
+            "pincode",
+            "session_id",
+            "sessionid",
+            "payment_data",
+            "paymentdata",
         }
 
     def _setup_logger(self) -> logging.Logger:
@@ -116,11 +138,21 @@ class BuckarooLoggingObserver:
 
         return logger
 
+    def _is_sensitive_name(self, name: str) -> bool:
+        """Check if the name of a field, parameter or setting is sensitive."""
+        name = name.lower()
+        return any(s in name for s in self._sensitive_fields) or bool(_PIN_NAME.search(name))
+
+    def _is_sensitive_text(self, text: str) -> bool:
+        """Check if a text value may contain sensitive data."""
+        text = text.lower()
+        return any(s in text for s in self._sensitive_fields) or bool(_PIN_TEXT.search(text))
+
     def _is_sensitive_parameter_pair(self, data: dict) -> bool:
         """Check if a dict is a Buckaroo Name/Value pair where Name is sensitive."""
         name_val = data.get("Name", "")
         if isinstance(name_val, str) and name_val:
-            return any(s in name_val.lower() for s in self._sensitive_fields)
+            return self._is_sensitive_name(name_val)
         return False
 
     def _mask_sensitive_data(self, data: Any) -> Any:
@@ -128,7 +160,7 @@ class BuckarooLoggingObserver:
         Recursively mask sensitive data in dictionaries and strings.
 
         Args:
-            data: Data to mask (dict, list, str, or other)
+            data: Data to mask (dict, list, tuple, str, or other)
 
         Returns:
             Data with sensitive fields masked
@@ -139,19 +171,18 @@ class BuckarooLoggingObserver:
         if isinstance(data, dict):
             masked = {}
             for key, value in data.items():
-                key_lower = key.lower()
-                if any(sensitive in key_lower for sensitive in self._sensitive_fields):
+                if self._is_sensitive_name(key):
                     masked[key] = "***MASKED***"
                 elif key == "Value" and self._is_sensitive_parameter_pair(data):
                     masked[key] = "***MASKED***"
                 else:
                     masked[key] = self._mask_sensitive_data(value)
             return masked
-        elif isinstance(data, list):
+        elif isinstance(data, (list, tuple)):
             return [self._mask_sensitive_data(item) for item in data]
         elif isinstance(data, str):
             # Basic masking for potential sensitive data in strings
-            if any(sensitive in data.lower() for sensitive in self._sensitive_fields):
+            if self._is_sensitive_text(data):
                 return "***POTENTIALLY_SENSITIVE***"
             return data
         else:
@@ -326,12 +357,17 @@ class BuckarooLoggingObserver:
         """
         Log configuration changes.
 
+        Both values are masked when the name of the setting is sensitive.
+
         Args:
             config_name: Name of the configuration parameter
             old_value: Previous value
             new_value: New value
             **kwargs: Additional context
         """
+        if self.config.mask_sensitive_data and self._is_sensitive_name(str(config_name)):
+            old_value = new_value = "***MASKED***"
+
         log_message = [
             "CONFIG CHANGE",
             f"Parameter: {config_name}",

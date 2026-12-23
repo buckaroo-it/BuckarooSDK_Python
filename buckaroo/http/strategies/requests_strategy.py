@@ -27,12 +27,21 @@ except ImportError:
         pass
 
 
+# A request is only sent again when the gateway can safely receive it twice.
+# A POST creates a transaction (payment, refund, capture, payout) and its HMAC
+# nonce must be unique per request, so a POST that reached the gateway is
+# never replayed. Connection failures, where nothing was sent, are still
+# retried for every method.
+RETRYABLE_METHODS = ["GET"]
+
+
 class RequestsStrategy(HttpStrategy):
     """
     HTTP strategy implementation using the requests library.
 
     This strategy provides robust HTTP functionality with retry logic,
-    session management, and connection pooling.
+    session management, and connection pooling. Only ``GET`` requests are
+    retried after a timeout or a 429/5xx answer; see ``RETRYABLE_METHODS``.
     """
 
     def __init__(self):
@@ -70,14 +79,18 @@ class RequestsStrategy(HttpStrategy):
                 total=self._retry_attempts,
                 backoff_factor=self._retry_delay,
                 status_forcelist=[429, 500, 502, 503, 504],
-                allowed_methods=["POST", "GET", "PUT", "DELETE"],
+                allowed_methods=RETRYABLE_METHODS,
+                # Errors that are neither a failed connection nor a read
+                # error (TLS failures) say nothing about what was sent.
+                other=0,
             )
 
             adapter = HTTPAdapter(max_retries=retry_strategy)
             self.session.mount("http://", adapter)
             self.session.mount("https://", adapter)
         except (NameError, TypeError):
-            # Fallback if Retry is not available
+            # Fallback if Retry is not available. A bare retry count only
+            # replays idempotent methods, so a POST is not sent again here either.
             adapter = HTTPAdapter(max_retries=self._retry_attempts)
             self.session.mount("http://", adapter)
             self.session.mount("https://", adapter)
@@ -111,6 +124,8 @@ class RequestsStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
+            TimeoutError: If the request was sent and no response arrived in
+                time. The gateway may have processed it.
             Exception: If the request fails
         """
         if not self.session:
@@ -137,14 +152,33 @@ class RequestsStrategy(HttpStrategy):
                 success=200 <= response.status_code < 300,
             )
 
+        except requests.exceptions.ConnectTimeout:
+            # No connection was made, so nothing was sent.
+            raise Exception("Connection error - check your internet connection")
         except requests.exceptions.Timeout:
-            if timeout is not None:
-                raise Exception(f"Request timeout after {timeout} seconds")
-            raise Exception("Request timeout")
-        except requests.exceptions.ConnectionError:
+            raise self._timeout_error(timeout)
+        except requests.exceptions.ConnectionError as e:
+            if self._is_read_timeout(e):
+                raise self._timeout_error(timeout)
             raise Exception("Connection error - check your internet connection")
         except requests.exceptions.RequestException as e:
             raise Exception(f"Request failed: {str(e)}")
+
+    @staticmethod
+    def _timeout_error(timeout: Optional[int]) -> TimeoutError:
+        if timeout is not None:
+            return TimeoutError(f"Request timeout after {timeout} seconds")
+        return TimeoutError("Request timeout")
+
+    @staticmethod
+    def _is_read_timeout(error: Exception) -> bool:
+        """True when retries ran out on a response that never arrived.
+
+        requests reports that as a ``ConnectionError`` wrapping urllib3's
+        ``MaxRetryError``, whose ``reason`` is the read timeout.
+        """
+        wrapped = error.args[0] if error.args else None
+        return type(getattr(wrapped, "reason", None)).__name__ == "ReadTimeoutError"
 
     def is_available(self) -> bool:
         """

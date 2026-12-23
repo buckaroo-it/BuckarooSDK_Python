@@ -18,6 +18,11 @@ class CurlStrategy(HttpStrategy):
     using the curl command available on most systems.
     """
 
+    # curl exit codes: proxy or host not resolved, connection not established.
+    _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7)
+    # curl exit code for --max-time reached.
+    _TIMEOUT_EXIT_CODE = 28
+
     def __init__(self):
         super().__init__()
 
@@ -48,6 +53,8 @@ class CurlStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
+            TimeoutError: If the request was sent and no response arrived in
+                time. The gateway may have processed it.
             Exception: If the request fails
         """
         # Build curl command
@@ -66,11 +73,15 @@ class CurlStrategy(HttpStrategy):
             config_lines.append(f"data-raw = {self._quote_config_value(data)}")
         config_input = "\n".join(config_lines) + "\n"
 
-        # Execute curl with retry logic
+        # Execute curl with retry logic. A request that may have reached the
+        # gateway is only sent again when it is a GET: a POST creates a
+        # transaction and its HMAC nonce must be unique per request.
         if self._retry_attempts <= 0:
             raise Exception("Request failed after all retry attempts")
-        last_exception = None
+        effective_timeout = timeout or self._timeout
+        replay_safe = method.upper() == "GET"
         for attempt in range(self._retry_attempts):
+            last_attempt = attempt == self._retry_attempts - 1
             try:
                 result = subprocess.run(
                     cmd,
@@ -78,26 +89,28 @@ class CurlStrategy(HttpStrategy):
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
-                    timeout=timeout or self._timeout,
+                    timeout=effective_timeout,
                     check=False,  # Don't raise on non-zero exit codes
                 )
-
-                return self._parse_curl_output(result)
-
             except subprocess.TimeoutExpired:
-                last_exception = Exception(
-                    f"Request timeout after {timeout or self._timeout} seconds"
-                )
-                if attempt == self._retry_attempts - 1:
-                    raise last_exception
+                error = TimeoutError(f"Request timeout after {effective_timeout} seconds")
             except subprocess.SubprocessError as e:
-                last_exception = Exception(f"Curl command failed: {str(e)}")
-                if attempt == self._retry_attempts - 1:
-                    raise last_exception
+                error = Exception(f"Curl command failed: {str(e)}")
             except Exception as e:
-                last_exception = Exception(f"Request failed: {str(e)}")
-                if attempt == self._retry_attempts - 1:
-                    raise last_exception
+                error = Exception(f"Request failed: {str(e)}")
+            else:
+                if result.returncode in self._CONNECT_FAILURE_EXIT_CODES:
+                    # No connection was made, so nothing was sent: safe to
+                    # retry for every method.
+                    if last_attempt:
+                        raise Exception("Connection error - check your internet connection")
+                    continue
+                if result.returncode != self._TIMEOUT_EXIT_CODE:
+                    return self._parse_curl_output(result)
+                error = TimeoutError(f"Request timeout after {effective_timeout} seconds")
+
+            if last_attempt or not replay_safe:
+                raise error
 
     def _build_curl_command(
         self,

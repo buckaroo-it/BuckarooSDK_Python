@@ -81,7 +81,8 @@ class TestConfigureDefaults:
             total=3,
             backoff_factor=1.0,
             status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=["POST", "GET", "PUT", "DELETE"],
+            allowed_methods=["GET"],
+            other=0,
         )
         adapter_cls.assert_called_once_with(max_retries=retry_cls.return_value)
         assert session_instance.mount.call_count == 2
@@ -115,7 +116,8 @@ class TestConfigureWithKwargs:
             total=7,
             backoff_factor=2.5,
             status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=["POST", "GET", "PUT", "DELETE"],
+            allowed_methods=["GET"],
+            other=0,
         )
         session_instance.headers.update.assert_called_once_with({"X-Test": "1"})
 
@@ -310,6 +312,26 @@ class TestRequestExceptionMapping:
             strategy.request("GET", "https://example.com", timeout=None)
 
         assert str(excinfo.value) == "Request timeout"
+
+    def test_timeout_is_raised_as_timeout_error(self):
+        strategy = RequestsStrategy()
+        strategy.session = MagicMock()
+        strategy.session.request.side_effect = rs_module.requests.exceptions.ReadTimeout("slow")
+
+        with pytest.raises(TimeoutError):
+            strategy.request("POST", "https://example.com", timeout=7)
+
+    def test_connect_timeout_is_a_connection_error_not_a_timeout(self):
+        # Nothing was sent, so this must not read as "sent, outcome unknown".
+        strategy = RequestsStrategy()
+        strategy.session = MagicMock()
+        strategy.session.request.side_effect = rs_module.requests.exceptions.ConnectTimeout("x")
+
+        with pytest.raises(Exception) as excinfo:
+            strategy.request("POST", "https://example.com", timeout=7)
+
+        assert not isinstance(excinfo.value, TimeoutError)
+        assert str(excinfo.value) == ("Connection error - check your internet connection")
 
     def test_connection_error_is_wrapped_with_fixed_message(self):
         strategy = RequestsStrategy()

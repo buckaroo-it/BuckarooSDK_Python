@@ -109,6 +109,8 @@ else:
     print("status message:", response.get_message())
 ```
 
+A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when it does not answer in time it raises `BuckarooTimeoutError`. After a timeout the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
+
 The same request can be built with the fluent interface:
 
 ```python

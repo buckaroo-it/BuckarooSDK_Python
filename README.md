@@ -102,12 +102,17 @@ response = (
     .pay()
 )
 
-if response.is_successful():
-    print("transaction id:", response.get_transaction_id())
+if response.is_successful():  # status 190: paid
+    print("transaction key:", response.transaction_key)
+elif response.requires_action():  # the shopper has to finish the payment
     print("redirect:", response.get_redirect_url())
-else:
-    print("status message:", response.get_message())
+elif response.is_pending():  # 79x: the result follows in a push
+    print("pending:", response.buckaroo_status_code)
+else:  # failed, rejected or cancelled
+    print("status:", response.buckaroo_status_code, response.get_some_error())
 ```
+
+Read the outcome from the Buckaroo status, not from `response.success`. `success` only says that the HTTP call returned 2xx, which is also the case for a failed, rejected or cancelled payment. `is_successful()` is true only for status 190.
 
 A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when it does not answer in time it raises `BuckarooTimeoutError`. After a timeout the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
 

@@ -494,6 +494,8 @@ response = PaymentResponse({"data": transaction})
 ticket = response.get_service_parameter("Ticket")  # printable receipt text
 ```
 
+Buckaroo sends a push again when your endpoint does not answer with success. The repeated message is identical, with the same signature and timestamp, and stays valid. Make sure that a message you already processed does not change the order again, for example by checking the current status of the order first.
+
 Runnable demo of both the Pay action and push parsing: [`examples/pos_payment.py`](https://github.com/buckaroo-it/BuckarooSDK_Python/blob/master/examples/pos_payment.py).
 
 ---

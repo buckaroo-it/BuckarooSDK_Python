@@ -7,6 +7,11 @@ with an HMAC-SHA256 hash carried in the
 the hash from the URL, method, body, and merchant credentials, then
 compares constant-time.
 
+Buckaroo sends a message again when the endpoint does not answer with success.
+The repeated message is identical, with the same timestamp and nonce, so
+:meth:`Json.validate` accepts it. The integration has to handle a message that it
+already processed without changing the order again.
+
 Module file is ``json_reply.py`` (not ``json.py``) to avoid shadowing the
 stdlib :mod:`json`. Class name is :class:`Json` for parity with the PHP SDK.
 """

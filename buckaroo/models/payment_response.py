@@ -16,6 +16,9 @@ class BuckarooStatusCode:
     # Success
     SUCCESS = 190
 
+    # Sub code of a 190 that paid only a part of the requested amount
+    PARTIAL_PAYMENT_SUB_CODE = "S003"
+
     # Pending
     PENDING_INPUT = 790
     PENDING_PROCESSING = 791
@@ -42,6 +45,32 @@ class BuckarooStatusCode:
         CANCELLED_BY_MERCHANT,
         CANCELLED_BY_CONSUMER,
     }
+
+
+def is_partial_payment(data: Any) -> bool:
+    """Return True when a transaction answer describes a partial payment.
+
+    Buckaroo reports each part with status 190. The answer to the payment itself
+    has sub code S003 and asks for a ``PayRemainder`` action; a later status
+    request for the same transaction returns only the sub code.
+
+    Args:
+        data: Response body of a transaction or status request.
+    """
+    if not isinstance(data, dict):
+        return False
+
+    status = data.get("Status")
+    sub_code = status.get("SubCode") if isinstance(status, dict) else None
+    if isinstance(sub_code, dict):
+        sub_code = sub_code.get("Code")
+    if sub_code == BuckarooStatusCode.PARTIAL_PAYMENT_SUB_CODE:
+        return True
+
+    action = data.get("RequiredAction")
+    return isinstance(action, dict) and (
+        action.get("Name") == "PayRemainder" or bool(action.get("PayRemainderDetails"))
+    )
 
 
 @dataclass
@@ -146,9 +175,10 @@ class PaymentResponse:
     and includes helper methods for common operations.
 
     ``success`` is HTTP-level only: it is true for every 2xx answer, including
-    failed, rejected and cancelled payments. Use :meth:`is_successful` (status
-    190) together with :meth:`is_pending`, :meth:`is_failed` and
-    :meth:`is_cancelled` to read the outcome of the transaction.
+    failed, rejected and cancelled payments. Use :meth:`is_successful` (paid in
+    full) together with :meth:`is_partially_paid`, :meth:`is_pending`,
+    :meth:`is_failed` and :meth:`is_cancelled` to read the outcome of the
+    transaction.
     """
 
     def __init__(self, response_data: Dict[str, Any]):
@@ -233,9 +263,13 @@ class PaymentResponse:
         self.is_successful_payment = bool(
             self._raw_value(
                 "is_successful_payment",
-                self.success is True and self.buckaroo_status_code == BuckarooStatusCode.SUCCESS,
+                self._is_paid() and not is_partial_payment(data),
             )
         )
+
+    def _is_paid(self) -> bool:
+        """Return True for HTTP 2xx with status 190, for a full or a partial payment."""
+        return self.success is True and self.buckaroo_status_code == BuckarooStatusCode.SUCCESS
 
     def _raw_value(self, name: str, parsed: Any) -> Any:
         """Return the envelope value for ``name``, or ``parsed`` when it has none."""
@@ -264,10 +298,24 @@ class PaymentResponse:
     def is_successful(self) -> bool:
         """Check if the payment was successful.
 
-        True only for an HTTP 2xx response with Buckaroo status 190. Pending
-        (79x), failed (49x, 690) and cancelled (69x, 89x) payments return False.
+        True only for an HTTP 2xx response with Buckaroo status 190 that is not a
+        partial payment (see :meth:`is_partially_paid`). Pending (79x), failed
+        (49x, 690) and cancelled (69x, 89x) payments return False.
         """
         return self.is_successful_payment
+
+    def is_partially_paid(self) -> bool:
+        """Check if this transaction paid only a part of the requested amount.
+
+        This happens for example with a gift card whose balance is too low.
+        ``amount_debit`` is the part that was paid. In the answer to the payment,
+        ``required_action.pay_remainder_details`` holds the open amount and the key
+        of the group transaction.
+
+        It describes this transaction, not the order: it stays True after the
+        remainder is paid. The status of the group transaction covers the order.
+        """
+        return self._is_paid() and is_partial_payment(self._raw_data.get("data"))
 
     def is_cancelled(self) -> bool:
         """Check if the payment was cancelled."""

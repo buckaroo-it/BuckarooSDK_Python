@@ -102,7 +102,7 @@ response = (
     .pay()
 )
 
-if response.is_successful():  # status 190: paid
+if response.is_successful():  # status 190: paid in full
     print("transaction key:", response.transaction_key)
 elif response.requires_action():  # the shopper has to finish the payment
     print("redirect:", response.get_redirect_url())
@@ -112,7 +112,19 @@ else:  # failed, rejected or cancelled
     print("status:", response.buckaroo_status_code, response.get_some_error())
 ```
 
-Read the outcome from the Buckaroo status, not from `response.success`. `success` only says that the HTTP call returned 2xx, which is also the case for a failed, rejected or cancelled payment. `is_successful()` is true only for status 190.
+Read the outcome from the Buckaroo status, not from `response.success`. `success` only says that the HTTP call returned 2xx, which is also the case for a failed, rejected or cancelled payment. `is_successful()` is true only for status 190, and only when the full amount is paid.
+
+A gift card can pay a part of the amount. Buckaroo reports that part with status 190 as well, so `is_successful()` is false and `is_partially_paid()` is true. The order is paid when the remainder is paid:
+
+```python
+if response.is_partially_paid():
+    details = response.required_action.pay_remainder_details
+    print("paid:", response.amount_debit, "open:", details["RemainderAmount"])
+    print("pay the remainder at:", response.get_redirect_url())
+    print("group transaction:", details["GroupTransaction"])
+```
+
+`is_partially_paid()` describes one transaction, so it stays true after the remainder is paid. To know whether the order is paid later on, look at the group transaction. The answer to a later status request has no `required_action`, so store the group transaction key when you receive it.
 
 A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when it does not answer in time it raises `BuckarooTimeoutError`. After a timeout the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
 

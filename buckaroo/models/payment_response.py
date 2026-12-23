@@ -314,8 +314,15 @@ class PaymentResponse:
 
         It describes this transaction, not the order: it stays True after the
         remainder is paid. The status of the group transaction covers the order.
+
+        Also works for a push message, which has no HTTP status:
+        ``PaymentResponse({"data": push["Transaction"]})``.
         """
-        return self._is_paid() and is_partial_payment(self._raw_data.get("data"))
+        return (
+            self._raw_data.get("success") is not False
+            and self.buckaroo_status_code == BuckarooStatusCode.SUCCESS
+            and is_partial_payment(self._raw_data.get("data"))
+        )
 
     def is_cancelled(self) -> bool:
         """Check if the payment was cancelled."""

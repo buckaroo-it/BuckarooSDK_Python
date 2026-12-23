@@ -126,6 +126,8 @@ if response.is_partially_paid():
 
 `is_partially_paid()` describes one transaction, so it stays true after the remainder is paid. To know whether the order is paid later on, look at the group transaction. The answer to a later status request has no `required_action`, so store the group transaction key when you receive it.
 
+A push message has no HTTP status, so `is_successful()` is always false for a `PaymentResponse` built from a push. There, a payment is paid in full when `buckaroo_status_code` is 190 and `is_partially_paid()` is false.
+
 A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when it does not answer in time it raises `BuckarooTimeoutError`. After a timeout the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
 
 The same request can be built with the fluent interface:

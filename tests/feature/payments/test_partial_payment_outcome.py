@@ -80,6 +80,12 @@ def test_http_response_outcome(case):
     assert response.is_partially_paid() is partial
 
 
+def test_push_message_recognises_a_partial_payment(case):
+    body, _, partial = case
+
+    assert PaymentResponse({"data": body}).is_partially_paid() is partial
+
+
 def test_partial_payment_exposes_what_is_still_open():
     response = PaymentResponse(
         {"status_code": 200, "success": True, "data": _body("S003", PAY_REMAINDER)}

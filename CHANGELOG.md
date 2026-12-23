@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Released]
 
+## [1.2.2]
+- BTI-2401 Send a POST request only once after a timeout or server error. A timeout now raises `BuckarooTimeoutError`, a subclass of `BuckarooApiError`
+- BTI-2402 Read the payment outcome from the response, so `is_successful()` is correct
+- BTI-2468 Improve JSON reply validation handling
+- BTI-2469 Validate form replies over the values as received. `HttpPost` no longer URL-decodes the values: pass them decoded exactly once, as web frameworks deliver them
+- BTI-2470 Accept the pay link in Pay Per Email push messages and returns
+
 ## [1.2.1]
 - BTI-2389 Improvements
 

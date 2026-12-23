@@ -118,10 +118,12 @@ A gift card can pay a part of the amount. Buckaroo reports that part with status
 
 ```python
 if response.is_partially_paid():
-    details = response.required_action.pay_remainder_details
-    print("paid:", response.amount_debit, "open:", details["RemainderAmount"])
-    print("pay the remainder at:", response.get_redirect_url())
-    print("group transaction:", details["GroupTransaction"])
+    print("paid:", response.amount_debit)
+    if response.required_action:  # only in the answer to the payment itself
+        details = response.required_action.pay_remainder_details
+        print("open:", details["RemainderAmount"])
+        print("pay the remainder at:", response.get_redirect_url())
+        print("group transaction:", details["GroupTransaction"])
 ```
 
 `is_partially_paid()` describes one transaction, so it stays true after the remainder is paid. To know whether the order is paid later on, look at the group transaction. The answer to a later status request has no `required_action`, so store the group transaction key when you receive it.

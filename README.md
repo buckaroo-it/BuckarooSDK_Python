@@ -152,7 +152,7 @@ elif payment.is_successful() and payment.amount_credit:
     print("refunded:", payment.invoice, payment.amount_credit, payment.currency)
 ```
 
-The names of the reply fields can be in capitals, depending on your settings in the Plaza. Buckaroo also sends a push for a refund, which has status 190 too.
+The names of the reply fields can be in capitals, depending on your settings in the Plaza. Buckaroo also sends a push for a refund, which has status 190 too. For an authorization, status 190 means that the amount is reserved. It is paid after the capture.
 
 Treat a valid reply as a signal that something changed, not as the result itself. Take the status, invoice number and amount from the answer to the status request, and compare them with your order.
 

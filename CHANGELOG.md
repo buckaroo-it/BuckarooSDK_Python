@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
 - BTI-2468 Improve JSON reply validation handling
 - BTI-2469 Validate form replies over the values as received. `HttpPost` no longer URL-decodes the values: pass them decoded exactly once, as web frameworks deliver them
 - BTI-2470 Accept the pay link in Pay Per Email push messages and returns
-- BTI-2524 Improve JSON reply validation: signed content
+- BTI-2524 Improve JSON reply validation. The nonce must have the format Buckaroo uses: 32 hexadecimal characters
 
 ## [1.2.1]
 - BTI-2389 Improvements

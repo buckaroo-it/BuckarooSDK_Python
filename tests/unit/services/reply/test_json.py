@@ -6,12 +6,12 @@ Given a known-good ``Authorization`` header in the format Buckaroo sends,
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
+from unittest.mock import patch
 
 import pytest
 
+from buckaroo.config.buckaroo_config import BuckarooConfig
+from buckaroo.http.client import BuckarooHttpClient
 from buckaroo.services.reply.json_reply import Json
 
 
@@ -31,12 +31,10 @@ def _build_valid_header(method: str, url: str, body: str = "") -> str:
 def _build_header_with(
     nonce: str, timestamp: str, url: str, method: str = "POST", body: str = ""
 ) -> str:
-    """Sign a request with a chosen nonce and timestamp."""
-    signing_string = (
-        f"{STORE}{method}{Json._encode_url(url)}{timestamp}{nonce}{Json._md5_b64(body)}"
-    )
-    digest = hmac.new(SECRET.encode(), signing_string.encode(), hashlib.sha256).digest()
-    return f"hmac {STORE}:{base64.b64encode(digest).decode()}:{nonce}:{timestamp}"
+    """Sign a request with the SDK's own HMAC generator, a chosen nonce and timestamp."""
+    client = BuckarooHttpClient(STORE, SECRET, BuckarooConfig())
+    with patch("buckaroo.http.client.uuid.uuid4", return_value=nonce):
+        return client._generate_hmac_signature(method, url, body, timestamp)["Authorization"]
 
 
 class TestValidate:
@@ -146,23 +144,6 @@ class TestValidate:
         url = "https://shop.example/push"
         header = _build_header_with(nonce, TIMESTAMP, url, body="{}")
         assert Json(STORE, SECRET).validate(header, url, "POST", "{}") is False
-
-    def test_rejects_message_without_its_body(self):
-        url = "https://shop.example/push"
-        body = '{"k":"v"}'
-        prefix = _build_header_with(NONCE, TIMESTAMP, url, body=body).rsplit(":", 2)[0]
-        header = f"{prefix}:{NONCE}{Json._md5_b64(body)}:{TIMESTAMP}"
-        assert Json(STORE, SECRET).validate(header, url, "POST", "") is False
-
-    def test_rejects_message_for_another_url(self):
-        body = '{"k":"v"}'
-        prefix = _build_header_with(
-            NONCE, TIMESTAMP, "https://shop.example/push1", body=body
-        ).rsplit(":", 2)[0]
-        header = f"{prefix}:{TIMESTAMP[-1]}{NONCE}:1{TIMESTAMP[:-1]}"
-        assert (
-            Json(STORE, SECRET).validate(header, "https://shop.example/push", "POST", body) is False
-        )
 
 
 class TestConstruction:

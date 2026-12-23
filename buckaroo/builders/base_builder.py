@@ -143,7 +143,8 @@ class BaseBuilder(ABC):
         Sent as the ``Culture`` HTTP request header (e.g. ``nl-NL``); the
         gateway uses it to localize templates and consumer messages. The
         gateway ignores a ``Culture`` field placed in the request body. A value
-        with a line break is refused when the request is made.
+        with a line break is refused before it is sent. Data requests, which
+        most solutions use, do not send the culture.
         """
         self._culture = culture
         return self

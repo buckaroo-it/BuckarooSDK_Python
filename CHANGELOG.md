@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - BTI-2468 Improve JSON reply validation handling
 - BTI-2469 Validate form replies over the values as received. `HttpPost` no longer URL-decodes the values: pass them decoded exactly once, as web frameworks deliver them
 - BTI-2470 Accept the pay link in Pay Per Email push messages and returns
+- BTI-2528 Improve culture parameter handling
 - BTI-2529 Improve the payment outcome for partial payments: `is_successful()` is true only when the full amount is paid, and the new `is_partially_paid()` recognises a partial payment
 - BTI-2522 Improve Marketplaces parameter handling
 - BTI-2536 Improve parameter masking in the logging observer

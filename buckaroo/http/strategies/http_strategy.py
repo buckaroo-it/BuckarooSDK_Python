@@ -55,6 +55,13 @@ class HttpStrategy(ABC):
         self._retry_delay = kwargs.get("retry_delay", 1.0)
         self._default_headers = kwargs.get("default_headers", {})
 
+    @staticmethod
+    def check_headers(headers: Dict[str, str]) -> None:
+        """Raise ``ValueError`` when a header name or value contains a line break."""
+        for name, value in headers.items():
+            if any(char in f"{name}{value}" for char in "\r\n"):
+                raise ValueError(f"HTTP header {name!r} cannot contain a line break")
+
     @abstractmethod
     def configure(self, **kwargs) -> None:
         """Configure this strategy. Subclasses must implement this."""

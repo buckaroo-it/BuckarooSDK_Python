@@ -102,7 +102,7 @@ response = (
     .pay()
 )
 
-if response.is_successful():  # status 190: paid
+if response.is_successful():  # status 190: paid in full
     print("transaction key:", response.transaction_key)
 elif response.requires_action():  # the shopper has to finish the payment
     print("redirect:", response.get_redirect_url())
@@ -112,7 +112,23 @@ else:  # failed, rejected or cancelled
     print("status:", response.buckaroo_status_code, response.get_some_error())
 ```
 
-Read the outcome from the Buckaroo status, not from `response.success`. `success` only says that the HTTP call returned 2xx, which is also the case for a failed, rejected or cancelled payment. `is_successful()` is true only for status 190.
+Read the outcome from the Buckaroo status, not from `response.success`. `success` only says that the HTTP call returned 2xx, which is also the case for a failed, rejected or cancelled payment. `is_successful()` is true only for status 190, and only when the full amount is paid.
+
+A gift card can pay a part of the amount. Buckaroo reports that part with status 190 as well, so `is_successful()` is false and `is_partially_paid()` is true. The order is paid when the remainder is paid:
+
+```python
+if response.is_partially_paid():
+    print("paid:", response.amount_debit)
+    if response.required_action:  # only in the answer to the payment itself
+        details = response.required_action.pay_remainder_details
+        print("open:", details["RemainderAmount"])
+        print("pay the remainder at:", response.get_redirect_url())
+        print("group transaction:", details["GroupTransaction"])
+```
+
+`is_partially_paid()` describes one transaction, so it stays true after the remainder is paid. To know whether the order is paid later on, look at the group transaction. The answer to a later status request has no `required_action`, so store the group transaction key when you receive it.
+
+A push message has no HTTP status, so `is_successful()` is always false for a `PaymentResponse` built from a push. There, a payment is paid in full when `buckaroo_status_code` is 190 and `is_partially_paid()` is false.
 
 A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when no complete answer arrives, because of a timeout or a closed connection, it raises `BuckarooTimeoutError`. In that case the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
 
@@ -129,6 +145,32 @@ response = (
 ```
 
 Service codes for every payment method are listed in the [API reference](https://docs.buckaroo.io/reference).
+
+### Validating a push or return
+
+Buckaroo sends the result of a payment to your push URL and return URL. Validate a form reply with your Store key and Secret key, and pass the values as your web framework delivers them:
+
+```python
+from buckaroo.models.payment_response import PaymentResponse
+from buckaroo.services.reply import HttpPost
+
+if not HttpPost("SECRET_KEY", store_key="STORE_KEY").validate(params):
+    raise ValueError("invalid reply")
+
+# Request the status from Buckaroo before you update the order
+fields = {name.lower(): value for name, value in params.items()}
+answer = client.http_client.get(f"/json/Transaction/Status/{fields['brq_transactions']}")
+payment = PaymentResponse(answer.to_dict())
+
+if payment.is_successful() and payment.amount_debit:
+    print("paid:", payment.invoice, payment.amount_debit, payment.currency)
+elif payment.is_successful() and payment.amount_credit:
+    print("refunded:", payment.invoice, payment.amount_credit, payment.currency)
+```
+
+The names of the reply fields can be in capitals, depending on your settings in the Plaza. Buckaroo also sends a push for a refund, which has status 190 too. For an authorization, status 190 means that the amount is reserved. It is paid after the capture.
+
+Treat a valid reply as a signal that something changed, not as the result itself. Take the status, invoice number and amount from the answer to the status request, and compare them with your order.
 
 ---
 
@@ -493,6 +535,8 @@ response = PaymentResponse({"data": transaction})
 
 ticket = response.get_service_parameter("Ticket")  # printable receipt text
 ```
+
+Buckaroo sends a push again when your endpoint does not answer with success. Make sure that your integration handles each message only once, for example by checking the current status of the order first.
 
 Runnable demo of both the Pay action and push parsing: [`examples/pos_payment.py`](https://github.com/buckaroo-it/BuckarooSDK_Python/blob/master/examples/pos_payment.py).
 

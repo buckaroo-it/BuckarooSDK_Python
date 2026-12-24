@@ -59,6 +59,7 @@ class CurlStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
+            ValueError: If a header contains a line break. Nothing is sent.
             TimeoutError: If the request was sent and no response arrived in
                 time, or only a part of it. The gateway may have processed it.
             Exception: If the request fails
@@ -73,7 +74,9 @@ class CurlStrategy(HttpStrategy):
 
         # Keep credentials and payloads off the process command line.
         config_lines = []
-        for key, value in {**self._default_headers, **(headers or {})}.items():
+        all_headers = {**self._default_headers, **(headers or {})}
+        self.check_headers(all_headers)
+        for key, value in all_headers.items():
             config_lines.append(f"header = {self._quote_config_value(f'{key}: {value}')}")
         if data and method.upper() in ["POST", "PUT", "PATCH"]:
             config_lines.append(f"data-raw = {self._quote_config_value(data)}")

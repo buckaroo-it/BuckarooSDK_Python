@@ -416,7 +416,7 @@ class TestRequestRetryLoop:
         assert run_mock.call_count == 2
         assert response.status_code == 200
 
-    @pytest.mark.parametrize("returncode", [5, 6, 7])
+    @pytest.mark.parametrize("returncode", [5, 6, 7, 35, 60, 97])
     def test_failed_connection_is_retried_for_post(self, returncode):
         # curl never connected, so nothing was sent and a retry cannot duplicate.
         strategy = CurlStrategy()
@@ -442,6 +442,55 @@ class TestRequestRetryLoop:
         assert run_mock.call_count == 2
         assert not isinstance(excinfo.value, TimeoutError)
         assert str(excinfo.value) == "Connection error - check your internet connection"
+
+    @pytest.mark.parametrize("returncode", [7, 18, 52, 55, 56, 92])
+    def test_incomplete_answer_is_a_timeout_error_and_not_retried_for_post(self, returncode):
+        strategy = CurlStrategy()
+        strategy.configure(retry_attempts=3)
+        # Output with exit code 7: a server answered with a redirect that failed.
+        incomplete = _completed(
+            stdout='HTTP/1.1 200 OK\r\n\r\n{"Key"', stderr="curl: failed", returncode=returncode
+        )
+
+        with patch("subprocess.run", return_value=incomplete) as run_mock:
+            with pytest.raises(TimeoutError, match="may have been processed: curl: failed"):
+                strategy.request(method="POST", url="https://x", data="{}")
+
+        assert run_mock.call_count == 1
+
+    @pytest.mark.parametrize("returncode", [1, 2, 3, 58, 77])
+    def test_unusable_request_is_reported_as_such(self, returncode):
+        strategy = CurlStrategy()
+        strategy.configure(retry_attempts=3)
+        unusable = _completed(stderr="curl: bad setting", returncode=returncode)
+
+        with patch("subprocess.run", return_value=unusable) as run_mock:
+            with pytest.raises(Exception, match="^Request failed: curl: bad setting$") as excinfo:
+                strategy.request(method="POST", url="https://x", data="{}")
+
+        assert not isinstance(excinfo.value, TimeoutError)
+        assert run_mock.call_count == 1
+
+    def test_answer_that_is_not_http_is_a_timeout_error(self):
+        strategy = CurlStrategy()
+        strategy.configure(retry_attempts=3)
+        answer = _completed(stderr="curl: (1) Received HTTP/0.9 when not allowed", returncode=1)
+
+        with patch("subprocess.run", return_value=answer):
+            with pytest.raises(TimeoutError, match="may have been processed"):
+                strategy.request(method="POST", url="https://x", data="{}")
+
+    def test_incomplete_answer_is_retried_for_get(self):
+        strategy = CurlStrategy()
+        strategy.configure(retry_attempts=3)
+        closed = _completed(stderr="curl: (52) Empty reply from server", returncode=52)
+        completed = _completed(stdout="HTTP/1.1 200 OK\r\n\r\nok", returncode=0)
+
+        with patch("subprocess.run", side_effect=[closed, completed]) as run_mock:
+            response = strategy.request(method="GET", url="https://x")
+
+        assert run_mock.call_count == 2
+        assert response.text == "ok"
 
     def test_http_error_answer_is_returned_without_retry(self):
         strategy = CurlStrategy()

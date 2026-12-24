@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - BTI-2468 Improve JSON reply validation handling
 - BTI-2469 Validate form replies over the values as received. `HttpPost` no longer URL-decodes the values: pass them decoded exactly once, as web frameworks deliver them
 - BTI-2470 Accept the pay link in Pay Per Email push messages and returns
+- BTI-2533 Improve handling of incomplete gateway answers. They now raise `BuckarooTimeoutError`, with every HTTP strategy
 - BTI-2525 Describe how to handle a push message that is sent again
 - BTI-2524 Improve JSON reply validation. The nonce must have the format Buckaroo uses: 32 hexadecimal characters
 - BTI-2526 Improve website key handling in form replies. Pass `store_key` to `HttpPost`: leaving it out now gives a warning, and it will be required in the next major version

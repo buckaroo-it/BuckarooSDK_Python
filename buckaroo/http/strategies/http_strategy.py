@@ -85,3 +85,13 @@ class HttpStrategy(ABC):
     @abstractmethod
     def get_name(self) -> str:
         """Return a short identifier for this strategy (e.g. ``'requests'``)."""
+
+    @staticmethod
+    def _incomplete_answer_error(detail: str = "") -> TimeoutError:
+        """Error for a request that was sent but got no complete answer.
+
+        A ``TimeoutError`` like any other missing answer, so that callers can
+        tell it apart from a request that was never sent.
+        """
+        message = "No complete answer received, the request may have been processed"
+        return TimeoutError(f"{message}: {detail}" if detail else message)

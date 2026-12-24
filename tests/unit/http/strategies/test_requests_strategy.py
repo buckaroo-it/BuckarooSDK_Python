@@ -133,7 +133,7 @@ class TestConfigureWithKwargs:
 
 
 class TestConfigureRetryFallback:
-    def test_falls_back_to_plain_max_retries_when_retry_raises_typeerror(self, monkeypatch):
+    def test_falls_back_to_plain_retry_count_when_retry_raises_typeerror(self, monkeypatch):
         strategy = RequestsStrategy()
 
         session_instance = MagicMock()
@@ -151,7 +151,9 @@ class TestConfigureRetryFallback:
 
         strategy.configure(retry_attempts=5)
 
-        adapter_cls.assert_called_once_with(max_retries=5)
+        retry = adapter_cls.call_args.kwargs["max_retries"]
+        assert isinstance(retry, rs_module._FallbackRetry)
+        assert retry.total == 5
         assert session_instance.mount.call_count == 2
 
 

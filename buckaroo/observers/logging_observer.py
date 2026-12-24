@@ -10,6 +10,7 @@ import logging
 import json
 import os
 import sys
+import traceback
 from typing import Optional, Dict, Any
 from enum import Enum
 from dataclasses import dataclass
@@ -251,6 +252,33 @@ class BuckarooLoggingObserver:
         else:
             self.logger.error("\n".join(log_message))
 
+    def _format_stack_trace(self, exception: BaseException) -> str:
+        """Format the stack trace of an exception and of the exceptions that led to it.
+
+        The texts and the source lines are masked. The file, line number and
+        function of each step always stay readable.
+        """
+        parts = []
+        seen = set()
+        current: Optional[BaseException] = exception
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            steps = [
+                (step.filename, step.lineno, step.name, self._mask_sensitive_data(step.line or ""))
+                for step in traceback.extract_tb(current.__traceback__)
+            ]
+            text = self._mask_sensitive_data(str(current))
+            parts.append(
+                "Traceback (most recent call last):\n"
+                + "".join(traceback.StackSummary.from_list(steps).format())
+                + f"{type(current).__name__}: {text}"
+            )
+            if current.__cause__ is not None or current.__suppress_context__:
+                current = current.__cause__
+            else:
+                current = current.__context__
+        return "\n\nCaused by:\n".join(parts)
+
     def log_exception(
         self, exception: Exception, context: Optional[Dict[str, Any]] = None, **kwargs
     ):
@@ -267,7 +295,7 @@ class BuckarooLoggingObserver:
         log_message = [
             f"EXCEPTION [{request_id}]",
             f"Type: {type(exception).__name__}",
-            f"Message: {str(exception)}",
+            f"Message: {self._mask_sensitive_data(str(exception))}",
         ]
 
         if context:
@@ -277,10 +305,8 @@ class BuckarooLoggingObserver:
             log_message.append(f"Additional Info: {self._format_json(kwargs)}")
 
         # Include stack trace for debug level
-        import traceback
-
         if self.logger.isEnabledFor(logging.DEBUG):
-            log_message.append(f"Stack Trace:\n{traceback.format_exc()}")
+            log_message.append(f"Stack Trace:\n{self._format_stack_trace(exception)}")
 
         self.logger.error("\n".join(log_message))
 

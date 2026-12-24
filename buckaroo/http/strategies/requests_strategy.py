@@ -124,8 +124,8 @@ class RequestsStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
-            TimeoutError: If the request was sent and no complete response
-                arrived. The gateway may have processed it.
+            TimeoutError: If the request was sent and no response arrived in
+                time, or only a part of it. The gateway may have processed it.
             Exception: If the request fails
         """
         if not self.session:

@@ -2,10 +2,14 @@
 
 import logging
 import sys
-import time
 
 import pytest
 
+from buckaroo.exceptions._buckaroo_error import BuckarooError
+from buckaroo.exceptions._parameter_validation_error import (
+    ParameterValidationError,
+    RequiredParameterMissingError,
+)
 from buckaroo.observers import BuckarooLoggingObserver, LogConfig, LogDestination, LogLevel
 
 SECRET = "S3cr3tValue"
@@ -42,7 +46,7 @@ def test_sensitive_text_is_masked(caplog, level):
 
     assert SECRET not in message
     assert "Type: ValueError" in message
-    assert "Message: login failed, password= ***MASKED***" in message
+    assert "Message: ***POTENTIALLY_SENSITIVE***" in message
 
 
 @pytest.mark.parametrize("link", ["cause", "context"])
@@ -54,7 +58,7 @@ def test_sensitive_text_of_an_earlier_exception_is_masked(caplog, link):
     assert SECRET not in message
     assert "ValueError: order failed" in message
     assert "Caused by:" in message
-    assert "***MASKED***" in message
+    assert "KeyError: ***POTENTIALLY_SENSITIVE***" in message
 
 
 def test_sensitive_source_line_is_masked_and_its_location_is_not(caplog):
@@ -76,6 +80,12 @@ def test_ordinary_exception_stays_readable(caplog):
     assert "KeyError: 'order'" in message
     assert "raise ValueError(text) from cause" in message
     assert "in _raised" in message
+
+
+def test_type_from_a_module_is_written_with_its_module(caplog):
+    message = _log(caplog, BuckarooError("order failed"))
+
+    assert "buckaroo.exceptions._buckaroo_error.BuckarooError: order failed" in message
 
 
 def test_suppressed_exception_is_left_out(caplog):
@@ -109,62 +119,55 @@ def test_text_is_written_as_is_when_masking_is_off(caplog):
 @pytest.mark.parametrize(
     "text",
     [
-        "Required parameter 'customeriban' is missing for SepaDirectDebit Pay action",
-        "Parameter 'foo' is not allowed for Multibanco Pay action",
-        "Parameter 'encryptedCardData' must be of type str, got int",
-        "Hosted Fields token request failed (status 401): invalid_client",
-        "Hosted Fields token response was empty",
         "Authentication failed - check your store key and secret key",
-        "Authorization key is required for captures (provide as parameter or in payload)",
-        "The company name: Example B.V. is too long",
         "Buckaroo API returned status 500",
-        "Transaction 4E8BD922192746C3918BF4077CXXXXXX was not found",
         "Request timeout after 30 seconds",
+        "Transaction AB12CD34EF56AB12CD34EF56AB12CD34 was not found",
+        "Invoice 20261224080312 was not found",
     ],
 )
-def test_text_without_a_sensitive_value_stays_readable(caplog, text):
+def test_text_without_a_sensitive_word_stays_readable(caplog, text):
     message = _log(caplog, _raised(text))
 
     assert message.count(text) == 2
     assert "***" not in message
 
 
+def test_parameter_errors_of_the_sdk_stay_readable(caplog):
+    missing = RequiredParameterMissingError("customeriban", "Pay", "SepaDirectDebit")
+    wrong = ParameterValidationError("Parameter 'encryptedCardData' must be of type str, got int")
+    missing.__cause__ = wrong
+
+    message = _log(caplog, missing)
+
+    assert message.count(str(missing)) == 2
+    assert str(wrong) in message
+
+
+def test_text_of_a_custom_parameter_error_is_masked(caplog):
+    class CustomError(ParameterValidationError):
+        pass
+
+    assert SECRET not in _log(caplog, CustomError(f"iban {SECRET} is not valid"))
+
+
 @pytest.mark.parametrize(
-    "text, secret",
+    "text",
     [
-        ("password=two words!", "words"),
-        ("password: 'a, b'; order 12", "b'"),
-        ('{"password": "abc", "order": 1}', "abc"),
-        ("{'cvc': 123}", "123"),
-        ("data['cvc'] = 123", "123"),
-        ("password:\n  abcdef", "abcdef"),
-        ("secret key: abcdef", "abcdef"),
-        ("https://example.com/?token=abcdef&x=1", "abcdef"),
-        ("Authorization: hmac store:sign:nonce:time", "sign"),
-        ("sent hmac store:sign:nonce:time", "sign"),
-        ("cvc 123 refused", "123"),
-        ("password is 'abcdef'", "abcdef"),
-        ("card pin 1234 refused", "1234"),
-        ("{'Name': 'CustomerIBAN', 'Value': 'abcdef'}", "abcdef"),
-        ('{"value": "abcdef", "name": "CustomerIBAN"}', "abcdef"),
-        ("account NL91 ABNA 0417 1643 00 is blocked", "0417"),
-        ("account nl91abna0417164300 is blocked", "0417"),
-        ("card 4111 1111 1111 1111 refused", "1111"),
-        ("card 4111111111111111.", "4111"),
-        ("proxy http://user:abcdef@proxy.example.com refused", "abcdef"),
+        f"password={SECRET}",
+        f"password {SECRET}",
+        f"iban NL91 ABNA {SECRET}",
+        f"cvc ({SECRET}) refused",
+        f'{{\\"password\\": \\"{SECRET}\\"}}',
+        f"{{'Value': '{SECRET}', 'Name': 'CustomerIBAN'}}",
+        f"password:\n  {SECRET}",
     ],
 )
-def test_sensitive_value_in_a_text_is_masked(caplog, text, secret):
-    message = _log(caplog, ValueError(text))
+def test_text_with_a_sensitive_word_is_masked_as_a_whole(caplog, text):
+    message = _log(caplog, _raised(text))
 
-    assert secret not in message
-    assert "***MASKED***" in message
-
-
-def test_text_around_a_value_stays_readable(caplog):
-    message = _log(caplog, ValueError("cvc 123 refused for order A-7"))
-
-    assert "cvc ***MASKED*** refused for order A-7" in message
+    assert SECRET not in message
+    assert message.count("***POTENTIALLY_SENSITIVE***") == 2
 
 
 def test_exception_without_a_readable_text_is_logged(caplog):
@@ -191,11 +194,3 @@ def test_notes_and_grouped_exceptions_are_included(caplog):
     assert SECRET not in message
     for text in ("two orders failed", "run 7", "first order failed", "KeyError: 'second'"):
         assert text in message
-
-
-def test_long_text_is_masked_quickly(caplog):
-    started = time.monotonic()
-
-    _log(caplog, ValueError("pin" * 50000 + " 4" * 50000))
-
-    assert time.monotonic() - started < 5

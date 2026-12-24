@@ -2,10 +2,20 @@
 
 import builtins
 import importlib
+import ssl
 import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    MaxRetryError,
+    NewConnectionError,
+    ProtocolError,
+    ProxyError,
+    ReadTimeoutError,
+    SSLError,
+)
 
 from buckaroo.http.strategies import requests_strategy as rs_module
 from buckaroo.http.strategies.http_strategy import HttpResponse
@@ -123,7 +133,7 @@ class TestConfigureWithKwargs:
 
 
 class TestConfigureRetryFallback:
-    def test_falls_back_to_plain_max_retries_when_retry_raises_typeerror(self, monkeypatch):
+    def test_falls_back_to_plain_retry_count_when_retry_raises_typeerror(self, monkeypatch):
         strategy = RequestsStrategy()
 
         session_instance = MagicMock()
@@ -141,7 +151,9 @@ class TestConfigureRetryFallback:
 
         strategy.configure(retry_attempts=5)
 
-        adapter_cls.assert_called_once_with(max_retries=5)
+        retry = adapter_cls.call_args.kwargs["max_retries"]
+        assert isinstance(retry, rs_module._FallbackRetry)
+        assert retry.total == 5
         assert session_instance.mount.call_count == 2
 
 
@@ -292,6 +304,26 @@ class TestRequestStatusMapping:
         assert response.headers == {"X-H": "v"}
 
 
+def _raised_in(function, error):
+    """``error`` with a stack trace that passes through a function with this name."""
+    scope = {"error": error}
+    exec(f"def {function}():\n    raise error", scope)
+    try:
+        scope[function]()
+    except Exception as raised:
+        return raised
+
+
+def _request_error(cause):
+    """Send a POST that fails with a ConnectionError around ``cause``."""
+    strategy = RequestsStrategy()
+    strategy.session = MagicMock()
+    strategy.session.request.side_effect = rs_module.requests.exceptions.ConnectionError(cause)
+    with pytest.raises(Exception) as excinfo:
+        strategy.request("POST", "https://example.com", timeout=7)
+    return excinfo.value
+
+
 class TestRequestExceptionMapping:
     def test_timeout_is_wrapped_with_seconds_message(self):
         strategy = RequestsStrategy()
@@ -333,15 +365,82 @@ class TestRequestExceptionMapping:
         assert not isinstance(excinfo.value, TimeoutError)
         assert str(excinfo.value) == ("Connection error - check your internet connection")
 
-    def test_connection_error_is_wrapped_with_fixed_message(self):
+    @pytest.mark.parametrize(
+        "cause",
+        [
+            NewConnectionError(None, "refused"),
+            ConnectTimeoutError("slow"),
+            ProxyError("Unable to connect to proxy", NewConnectionError(None, "refused")),
+            ProxyError("proxy", _raised_in("_prepare_proxy", OSError("Tunnel failed: 403"))),
+            SSLError(_raised_in("_validate_conn", ssl.SSLError("handshake failure"))),
+            ProtocolError("aborted", _raised_in("_validate_conn", ConnectionResetError())),
+        ],
+        ids=["refused", "connect-timeout", "proxy-refused", "proxy-tunnel", "tls", "tls-closed"],
+    )
+    def test_request_that_was_never_sent_is_a_connection_error(self, cause):
+        error = _request_error(MaxRetryError(None, "/", cause))
+
+        assert not isinstance(error, TimeoutError)
+        assert str(error) == "Connection error - check your internet connection"
+
+    @pytest.mark.parametrize(
+        "cause",
+        [
+            ProtocolError("Connection aborted.", ConnectionResetError(104, "reset")),
+            MaxRetryError(None, "/", ProtocolError("Connection aborted.")),
+            MaxRetryError(None, "/", ProxyError("proxy", ConnectionResetError(104, "reset"))),
+            MaxRetryError(None, "/", SSLError(ssl.SSLError("decryption failed"))),
+            "unknown",
+        ],
+        ids=["closed", "closed-after-retries", "closed-by-proxy", "tls", "unknown"],
+    )
+    def test_request_that_may_have_been_sent_is_a_timeout_error(self, cause):
+        error = _request_error(cause)
+
+        assert isinstance(error, TimeoutError)
+        assert "may have been processed" in str(error)
+
+    @pytest.mark.parametrize(
+        "name", ["ConnectTimeout", "ConnectionError", "TooManyRedirects", "InvalidSchema"]
+    )
+    def test_failure_after_a_redirect_is_a_timeout_error(self, name):
+        def redirect_and_fail(hooks, **kwargs):
+            hooks["response"](_fake_response(302), timeout=30)
+            cause = MaxRetryError(None, "/", NewConnectionError(None, "refused"))
+            raise getattr(rs_module.requests.exceptions, name)(cause)
+
         strategy = RequestsStrategy()
         strategy.session = MagicMock()
-        strategy.session.request.side_effect = rs_module.requests.exceptions.ConnectionError("down")
+        strategy.session.request.side_effect = redirect_and_fail
 
-        with pytest.raises(Exception) as excinfo:
-            strategy.request("GET", "https://example.com")
+        with pytest.raises(TimeoutError, match="may have been processed"):
+            strategy.request("POST", "https://example.com")
 
-        assert str(excinfo.value) == ("Connection error - check your internet connection")
+    def test_read_timeout_in_the_body_is_a_timeout(self):
+        error = _request_error(ReadTimeoutError(None, "/", "Read timed out."))
+
+        assert isinstance(error, TimeoutError)
+        assert str(error) == "Request timeout after 7 seconds"
+
+    @pytest.mark.parametrize("name", ["ChunkedEncodingError", "ContentDecodingError"])
+    def test_unreadable_body_is_a_timeout_error(self, name):
+        strategy = RequestsStrategy()
+        strategy.session = MagicMock()
+        strategy.session.request.side_effect = getattr(rs_module.requests.exceptions, name)("x")
+
+        with pytest.raises(TimeoutError, match="may have been processed"):
+            strategy.request("POST", "https://example.com")
+
+    def test_answer_with_missing_bytes_is_not_returned(self):
+        # urllib3 1.x returns such an answer without an error.
+        strategy = RequestsStrategy()
+        strategy.session = MagicMock()
+        response = _fake_response()
+        response.raw.length_remaining = 12
+        strategy.session.request.return_value = response
+
+        with pytest.raises(TimeoutError, match="may have been processed"):
+            strategy.request("POST", "https://example.com")
 
     def test_generic_request_exception_is_wrapped_with_prefix(self):
         strategy = RequestsStrategy()

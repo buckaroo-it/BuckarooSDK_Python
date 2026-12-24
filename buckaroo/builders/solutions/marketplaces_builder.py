@@ -1,4 +1,5 @@
-from typing import Any, Dict, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, Optional
 
 from .solution_builder import SolutionBuilder
 from ...models.payment_request import CombinableService
@@ -21,6 +22,9 @@ class MarketplacesBuilder(SolutionBuilder):
     ``{"daysUntilTransfer": ..., "marketplace": {...}, "sellers": [{...}, ...]}``
     — ``marketplace`` becomes the funds-account group, each ``sellers`` entry a
     ``Seller`` group with a unique GroupID.
+
+    A builder can be used for more than one call: the spec passed to a call
+    applies to that call only.
     """
 
     # Grouped-parameter buckets shared by the split-defining actions. Keyed by
@@ -101,8 +105,9 @@ class MarketplacesBuilder(SolutionBuilder):
                 ``sellers`` groups.
             validate: Whether to validate and filter service parameters.
         """
-        self._apply_split(split)
-        service = self.build("Split", validate=validate).services.services[0]
+        with self._call_parameters():
+            self._apply_split(split)
+            service = self.build("Split", validate=validate).services.services[0]
         return CombinableService(services=[service])
 
     def refund_supplementary(
@@ -119,8 +124,9 @@ class MarketplacesBuilder(SolutionBuilder):
             split: Optional spec dict with ``marketplace`` and ``sellers`` groups.
             validate: Whether to validate and filter service parameters.
         """
-        self._apply_split(split or {})
-        service = self.build("RefundSupplementary", validate=validate).services.services[0]
+        with self._call_parameters():
+            self._apply_split(split or {})
+            service = self.build("RefundSupplementary", validate=validate).services.services[0]
         return CombinableService(services=[service])
 
     def transfer(self, transfer: Dict[str, Any], validate: bool = True) -> PaymentResponse:
@@ -139,8 +145,9 @@ class MarketplacesBuilder(SolutionBuilder):
         if not original_transaction_key:
             raise ValueError("Transfer requires an originalTransactionKey")
 
-        self._apply_split(transfer)
-        request_data = self.build("Transfer", validate=validate).to_dict()
+        with self._call_parameters():
+            self._apply_split(transfer)
+            request_data = self.build("Transfer", validate=validate).to_dict()
         request_data["OriginalTransactionKey"] = original_transaction_key
         request_data.pop("AmountDebit", None)
 
@@ -175,10 +182,11 @@ class MarketplacesBuilder(SolutionBuilder):
         if missing:
             raise ValueError(f"ManualTransfer requires: {', '.join(missing)}")
 
-        for name, value in fields.items():
-            self.add_parameter(name, value)
+        with self._call_parameters():
+            for name, value in fields.items():
+                self.add_parameter(name, value)
+            request_data = self.build("ManualTransfer", validate=validate).to_dict()
 
-        request_data = self.build("ManualTransfer", validate=validate).to_dict()
         request_data["Currency"] = currency
         request_data["Amount"] = manual_transfer["amount"]
         request_data.pop("AmountDebit", None)
@@ -190,6 +198,21 @@ class MarketplacesBuilder(SolutionBuilder):
             request_data.pop("Invoice", None)
 
         return self._post_data_request(request_data)
+
+    @contextmanager
+    def _call_parameters(self) -> Iterator[None]:
+        """Keep the service parameters added inside the block out of later calls.
+
+        The block works on its own copy of the list, so a service built in it
+        does not share its parameters with the builder. Parameters set on the
+        builder beforehand (``add_parameter``, ``from_dict``) stay available.
+        """
+        builder_parameters = self._service_parameters
+        self._service_parameters = list(builder_parameters)
+        try:
+            yield
+        finally:
+            self._service_parameters = builder_parameters
 
     def _apply_split(self, split: Dict[str, Any]) -> None:
         """Map a split spec dict into grouped Marketplaces service parameters."""

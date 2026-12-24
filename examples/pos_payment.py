@@ -128,11 +128,15 @@ def example_parse_push(push_body: dict = _EXAMPLE_PUSH_BODY):
 
     Note: ``is_successful()`` also requires an HTTP 2xx answer, which a
     ``PaymentResponse`` built directly from a push body does not carry —
-    compare the status code instead, as below.
+    compare the status code instead, as below. A partial payment has status
+    190 too, so check ``is_partially_paid()`` as well.
     """
     transaction = push_body["Transaction"]
     response = PaymentResponse({"data": transaction})
-    successful = bool(response.status) and response.status.code.code == BuckarooStatusCode.SUCCESS
+    successful = (
+        response.buckaroo_status_code == BuckarooStatusCode.SUCCESS
+        and not response.is_partially_paid()
+    )
 
     print(f"\n{'─' * 55}")
     print("  Push notification — POS transaction complete")

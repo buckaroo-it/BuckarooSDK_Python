@@ -17,6 +17,8 @@ import uuid
 from ..config.buckaroo_config import BuckarooConfig
 from ..exceptions._authentication_error import AuthenticationError
 from ..exceptions._buckaroo_error import BuckarooError
+from .strategies import HttpStrategy, HttpStrategyFactory, HttpResponse
+from ..models.payment_response import BuckarooStatusCode, is_partial_payment
 from .strategies import HttpStrategyFactory, HttpResponse
 
 
@@ -160,6 +162,7 @@ class BuckarooHttpClient:
             auth_headers["Culture"] = culture
 
         try:
+            HttpStrategy.check_headers(auth_headers)
             http_response = self.http_strategy.request(
                 method=method,
                 url=url,
@@ -249,8 +252,19 @@ class BuckarooResponse:
         return self.data
 
     def is_successful_payment(self) -> bool:
-        """Check if the payment was successful based on Buckaroo response."""
-        return self.success and self.get_status_code() == 190
+        """Check if the payment was successful based on Buckaroo response.
+
+        False for a partial payment, see :meth:`is_partially_paid`.
+        """
+        return self._is_paid() and not is_partial_payment(self._data)
+
+    def is_partially_paid(self) -> bool:
+        """Check if this transaction paid only a part of the requested amount."""
+        return self._is_paid() and is_partial_payment(self._data)
+
+    def _is_paid(self) -> bool:
+        """Return True for HTTP 2xx with status 190, for a full or a partial payment."""
+        return self.success and self.get_status_code() == BuckarooStatusCode.SUCCESS
 
     def get_payment_key(self) -> Optional[str]:
         """Get the payment key from the response."""
@@ -345,7 +359,9 @@ class BuckarooApiError(BuckarooError):
 
 
 class BuckarooTimeoutError(BuckarooApiError):
-    """Raised when a request was sent and no response arrived within the timeout.
+    """Raised when a request was sent and no complete response arrived.
+
+    The gateway did not answer in time, or the connection closed too early.
 
     The outcome is unknown: the gateway may have processed the request. A POST
     is not sent again by the SDK, so check the transaction status before

@@ -21,6 +21,9 @@ class CurlStrategy(HttpStrategy):
     # curl exit codes: proxy or host not resolved, connection not established,
     # TLS handshake failed, certificate rejected.
     _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7, 35, 60)
+    # curl exit codes: curl itself, the URL, a certificate file or the TLS
+    # settings cannot be used. curl stops before it connects.
+    _UNUSABLE_EXIT_CODES = (2, 3, 4, 53, 54, 58, 59, 66, 77)
     # curl exit codes with a complete answer: success, and an HTTP error status.
     _ANSWERED_EXIT_CODES = (0, 22)
     # curl exit code for --max-time reached.
@@ -92,6 +95,7 @@ class CurlStrategy(HttpStrategy):
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
+                    errors="replace",  # an answer can stop halfway a character
                     timeout=effective_timeout,
                     check=False,  # Don't raise on non-zero exit codes
                 )
@@ -104,7 +108,9 @@ class CurlStrategy(HttpStrategy):
             else:
                 # Output means that a server answered, for example with a
                 # redirect to a host that could not be reached.
-                if result.returncode in self._CONNECT_FAILURE_EXIT_CODES and not result.stdout:
+                if not result.stdout and self._is_unusable(result):
+                    raise Exception(f"Request failed: {result.stderr.strip()}")
+                if not result.stdout and self._is_connect_failure(result):
                     # No connection was made, so nothing was sent: safe to
                     # retry for every method.
                     if last_attempt:
@@ -119,6 +125,20 @@ class CurlStrategy(HttpStrategy):
 
             if last_attempt or not replay_safe:
                 raise error
+
+    def _is_unusable(self, result: subprocess.CompletedProcess) -> bool:
+        """True when curl stopped before it tried to connect."""
+        # Exit code 1 is an unknown protocol in the URL, or an answer that is not HTTP.
+        return result.returncode in self._UNUSABLE_EXIT_CODES or (
+            result.returncode == 1 and "HTTP/0.9" not in result.stderr
+        )
+
+    def _is_connect_failure(self, result: subprocess.CompletedProcess) -> bool:
+        """True when there was no connection to the gateway to send the request over."""
+        # Exit code 56 is a lost connection, but also a proxy that refuses the tunnel.
+        return result.returncode in self._CONNECT_FAILURE_EXIT_CODES or (
+            result.returncode == 56 and "CONNECT" in result.stderr
+        )
 
     def _build_curl_command(
         self,
@@ -152,6 +172,7 @@ class CurlStrategy(HttpStrategy):
             "--max-time",
             str(timeout),
             "--include",  # Include headers in output
+            "--suppress-connect-headers",  # But not those of a proxy
         ]
 
         # SSL verification

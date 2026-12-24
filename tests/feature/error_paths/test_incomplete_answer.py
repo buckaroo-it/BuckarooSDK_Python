@@ -11,7 +11,7 @@ import threading
 import pytest
 
 from buckaroo.config.buckaroo_config import BuckarooConfig
-from buckaroo.http.client import BuckarooHttpClient, BuckarooTimeoutError
+from buckaroo.http.client import BuckarooApiError, BuckarooHttpClient, BuckarooTimeoutError
 
 TRANSPORTS = [
     "requests",
@@ -26,6 +26,7 @@ ANSWERS = {
     "closed": b"",
     "reset": None,
     "partial body": HEAD + b'Content-Length: 500\r\n\r\n{"Key":"ABC"}',
+    "partial character": HEAD + b'Content-Length: 500\r\n\r\n{"Name":"Ren\xc3',
     "partial chunk": HEAD + b'Transfer-Encoding: chunked\r\n\r\nd\r\n{"Key":"ABC"}\r\n',
 }
 
@@ -52,7 +53,10 @@ class _Server:
 
     def _handle(self, connection):
         with connection, connection.makefile("rb") as stream:
-            self.methods.append(stream.readline().split(b" ")[0].decode())
+            if stream.peek(1)[:1] == b"\x16":  # a TLS handshake, not an HTTP request
+                connection.sendall(self.answer)
+                return
+            self.methods.append(stream.readline().split(b" ")[0].decode("latin-1"))
             length = 0
             for line in iter(stream.readline, b"\r\n"):
                 if line.lower().startswith(b"content-length:"):
@@ -125,3 +129,35 @@ def test_post_is_not_sent_again_when_a_redirect_cannot_be_followed(serve, transp
         _client(server, transport).post("/json/Transaction", {"Invoice": "INV-1"})
 
     assert server.methods == ["POST"]
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_failed_tls_handshake_is_not_reported_as_sent(serve, transport):
+    server = serve(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+    server.url = server.url.replace("http://", "https://")
+
+    with pytest.raises(BuckarooApiError, match="Connection error") as excinfo:
+        _client(server, transport).post("/json/Transaction", {"Invoice": "INV-1"})
+
+    assert not isinstance(excinfo.value, BuckarooTimeoutError)
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize(
+    "answer",
+    [b"HTTP/1.1 403 Forbidden\r\n\r\n", b"HTTP/1.1 200 Connection established\r\n\r\n"],
+    ids=["tunnel refused", "tunnel closed"],
+)
+def test_failure_at_the_proxy_is_not_reported_as_sent(serve, transport, answer, monkeypatch):
+    proxy = serve(answer)
+    for name in ("NO_PROXY", "no_proxy", "HTTPS_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("https_proxy", proxy.url)
+    client = _client(proxy, transport)
+    client.config = BuckarooConfig(custom_endpoint="https://gateway.invalid", timeout=5)
+
+    with pytest.raises(BuckarooApiError, match="Connection error") as excinfo:
+        client.post("/json/Transaction", {"Invoice": "INV-1"})
+
+    assert not isinstance(excinfo.value, BuckarooTimeoutError)
+    assert set(proxy.methods) == {"CONNECT"}

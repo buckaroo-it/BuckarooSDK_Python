@@ -458,6 +458,28 @@ class TestRequestRetryLoop:
 
         assert run_mock.call_count == 1
 
+    @pytest.mark.parametrize("returncode", [1, 2, 3, 58, 77])
+    def test_unusable_request_is_reported_as_such(self, returncode):
+        strategy = CurlStrategy()
+        strategy.configure(retry_attempts=3)
+        unusable = _completed(stderr="curl: bad setting", returncode=returncode)
+
+        with patch("subprocess.run", return_value=unusable) as run_mock:
+            with pytest.raises(Exception, match="^Request failed: curl: bad setting$") as excinfo:
+                strategy.request(method="POST", url="https://x", data="{}")
+
+        assert not isinstance(excinfo.value, TimeoutError)
+        assert run_mock.call_count == 1
+
+    def test_answer_that_is_not_http_is_a_timeout_error(self):
+        strategy = CurlStrategy()
+        strategy.configure(retry_attempts=3)
+        answer = _completed(stderr="curl: (1) Received HTTP/0.9 when not allowed", returncode=1)
+
+        with patch("subprocess.run", return_value=answer):
+            with pytest.raises(TimeoutError, match="may have been processed"):
+                strategy.request(method="POST", url="https://x", data="{}")
+
     def test_incomplete_answer_is_retried_for_get(self):
         strategy = CurlStrategy()
         strategy.configure(retry_attempts=3)

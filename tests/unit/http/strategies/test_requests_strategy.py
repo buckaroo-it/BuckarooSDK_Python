@@ -302,6 +302,16 @@ class TestRequestStatusMapping:
         assert response.headers == {"X-H": "v"}
 
 
+def _raised_in(function, error):
+    """``error`` with a stack trace that passes through a function with this name."""
+    scope = {"error": error}
+    exec(f"def {function}():\n    raise error", scope)
+    try:
+        scope[function]()
+    except Exception as raised:
+        return raised
+
+
 def _request_error(cause):
     """Send a POST that fails with a ConnectionError around ``cause``."""
     strategy = RequestsStrategy()
@@ -359,10 +369,11 @@ class TestRequestExceptionMapping:
             NewConnectionError(None, "refused"),
             ConnectTimeoutError("slow"),
             ProxyError("Unable to connect to proxy", NewConnectionError(None, "refused")),
-            ProxyError("Unable to connect to proxy", OSError("Tunnel connection failed: 403")),
-            SSLError(ssl.SSLCertVerificationError("certificate verify failed")),
+            ProxyError("proxy", _raised_in("_prepare_proxy", OSError("Tunnel failed: 403"))),
+            SSLError(_raised_in("_validate_conn", ssl.SSLError("handshake failure"))),
+            ProtocolError("aborted", _raised_in("_validate_conn", ConnectionResetError())),
         ],
-        ids=["refused", "connect-timeout", "proxy-refused", "proxy-tunnel", "certificate"],
+        ids=["refused", "connect-timeout", "proxy-refused", "proxy-tunnel", "tls", "tls-closed"],
     )
     def test_request_that_was_never_sent_is_a_connection_error(self, cause):
         error = _request_error(MaxRetryError(None, "/", cause))
@@ -386,6 +397,16 @@ class TestRequestExceptionMapping:
 
         assert isinstance(error, TimeoutError)
         assert "may have been processed" in str(error)
+
+    def test_redirect_that_cannot_connect_in_time_is_a_timeout_error(self):
+        strategy = RequestsStrategy()
+        strategy.session = MagicMock()
+        strategy.session.request.side_effect = rs_module.requests.exceptions.ConnectTimeout(
+            "slow", request=MagicMock(url="https://elsewhere.example.com/")
+        )
+
+        with pytest.raises(TimeoutError, match="may have been processed"):
+            strategy.request("POST", "https://example.com")
 
     def test_read_timeout_in_the_body_is_a_timeout(self):
         error = _request_error(ReadTimeoutError(None, "/", "Read timed out."))

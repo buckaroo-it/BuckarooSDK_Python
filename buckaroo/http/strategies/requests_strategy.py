@@ -4,6 +4,7 @@ Requests-based HTTP Strategy for Buckaroo SDK.
 This module provides an HTTP strategy implementation using the requests library.
 """
 
+import traceback
 from typing import Dict, Optional
 from .http_strategy import HttpStrategy, HttpResponse
 
@@ -157,7 +158,9 @@ class RequestsStrategy(HttpStrategy):
                 success=200 <= response.status_code < 300,
             )
 
-        except requests.exceptions.ConnectTimeout:
+        except requests.exceptions.ConnectTimeout as e:
+            if self._is_redirected(e, method, url):
+                raise self._incomplete_answer_error()
             # No connection was made, so nothing was sent.
             raise Exception("Connection error - check your internet connection")
         except requests.exceptions.Timeout:
@@ -200,20 +203,25 @@ class RequestsStrategy(HttpStrategy):
     def _is_never_sent(cause: Optional[Exception]) -> bool:
         """True only when the error proves that no request reached the gateway.
 
-        That is when no connection was made, the proxy refused the tunnel, or
-        the certificate was rejected. Any other error can also occur after the
-        request was sent.
+        That is when no connection was made, or when the TLS handshake or the
+        tunnel through a proxy failed: urllib3 finishes both, in the functions
+        named below, before it sends the request. Any other error can also
+        occur after the request was sent.
         """
         # Refused connections and failed host lookups derive from this class.
         if any(c.__name__ == "ConnectTimeoutError" for c in type(cause).__mro__):
             return True
-        if str(cause).startswith("Tunnel connection failed"):
-            return True
-        detail = cause.args[0] if getattr(cause, "args", None) else None
-        return any(
-            type(e).__name__ in ("SSLCertVerificationError", "CertificateError")
-            for e in (cause, detail)
-        )
+        pending, seen = [cause], set()
+        while pending:
+            error = pending.pop()
+            if not isinstance(error, BaseException) or id(error) in seen:
+                continue
+            seen.add(id(error))
+            for frame, _ in traceback.walk_tb(error.__traceback__):
+                if frame.f_code.co_name in ("_validate_conn", "_prepare_proxy"):
+                    return True
+            pending += [*error.args, error.__cause__, error.__context__]
+        return False
 
     @staticmethod
     def _is_redirected(error: Exception, method: str, url: str) -> bool:

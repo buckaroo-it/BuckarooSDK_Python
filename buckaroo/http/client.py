@@ -19,7 +19,6 @@ from ..exceptions._authentication_error import AuthenticationError
 from ..exceptions._buckaroo_error import BuckarooError
 from .strategies import HttpStrategy, HttpStrategyFactory, HttpResponse
 from ..models.payment_response import BuckarooStatusCode, is_partial_payment
-from .strategies import HttpStrategyFactory, HttpResponse
 
 
 class BuckarooHttpClient:

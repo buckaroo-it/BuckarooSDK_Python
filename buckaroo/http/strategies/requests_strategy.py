@@ -124,12 +124,15 @@ class RequestsStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
+            ValueError: If a header contains a line break. Nothing is sent.
             TimeoutError: If the request was sent and no response arrived in
                 time. The gateway may have processed it.
             Exception: If the request fails
         """
         if not self.session:
             self.configure()
+
+        self.check_headers({**self._default_headers, **(headers or {})})
 
         request_kwargs = {
             "method": method,

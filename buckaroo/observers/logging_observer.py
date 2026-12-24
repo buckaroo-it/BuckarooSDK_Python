@@ -18,17 +18,6 @@ from enum import Enum
 from dataclasses import dataclass
 
 
-_MASKED = "***MASKED***"
-
-# Values that are recognised without a name in front of them.
-_SENSITIVE_VALUES = (
-    re.compile(r"\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}\b", re.IGNORECASE),  # IBAN
-    re.compile(r"(?<![\w.])\d(?:[ -]?\d){12,18}(?![\w.]\d|\w)"),  # card number
-    re.compile(r"(?<=://)[^/\s@]+(?=@)"),  # user and password in a URL
-    re.compile(r"\b(?:bearer|basic|hmac)\s+(?=\S*[\d=:])\S+", re.IGNORECASE),
-)
-
-
 class LogLevel(Enum):
     """Log levels for the observer."""
 
@@ -61,6 +50,17 @@ class LogConfig:
     mask_sensitive_data: bool = True
     log_format: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     date_format: str = "%Y-%m-%d %H:%M:%S"
+
+
+_MASKED = "***MASKED***"
+
+# Values that are recognised without a name in front of them.
+_SENSITIVE_VALUES = (
+    re.compile(r"\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}\b", re.IGNORECASE),  # IBAN
+    re.compile(r"(?<![\w.])\d(?:[ -]?\d){12,18}(?![\w.]\d|\w)"),  # card number
+    re.compile(r"(?<=://)[^/\s@]+(?=@)"),  # user and password in a URL
+    re.compile(r"\b(?:bearer|basic|hmac)\s+(?=\S*[\d=:])\S+", re.IGNORECASE),
+)
 
 
 class BuckarooLoggingObserver:

@@ -11,9 +11,16 @@ import json
 import os
 import re
 import sys
+import textwrap
+import traceback
 from typing import Optional, Dict, Any
 from enum import Enum
 from dataclasses import dataclass
+
+from buckaroo.exceptions._parameter_validation_error import (
+    ParameterValidationError,
+    RequiredParameterMissingError,
+)
 
 
 # "pin" is also part of ordinary words such as "shipping". A name must end in it or
@@ -63,6 +70,10 @@ class LogConfig:
     mask_sensitive_data: bool = True
     log_format: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     date_format: str = "%Y-%m-%d %H:%M:%S"
+
+
+# Their texts name parameters and types, never a value.
+_PARAMETER_ERRORS = (ParameterValidationError, RequiredParameterMissingError)
 
 
 class BuckarooLoggingObserver:
@@ -312,6 +323,57 @@ class BuckarooLoggingObserver:
         else:
             self.logger.error("\n".join(log_message))
 
+    def _exception_text(self, exception: BaseException) -> str:
+        """The masked text of an exception, also when it cannot be converted to text.
+
+        A text is masked as a whole, like other texts in the log. Only the parameter
+        errors of the SDK stay readable: "Required parameter 'iban' is missing".
+        """
+        try:
+            text = str(exception)
+        except Exception:
+            return "<no readable text>"
+        # Not for subclasses: their texts can contain anything.
+        return text if type(exception) in _PARAMETER_ERRORS else self._mask_sensitive_data(text)
+
+    def _format_stack_trace(self, exception: BaseException, seen: Optional[set] = None) -> str:
+        """Format the stack trace of an exception and of the exceptions that led to it.
+
+        The texts and source lines are masked. The type of each exception and the file,
+        line number and function of each step always stay readable.
+        """
+        parts = []
+        seen = set() if seen is None else seen
+        current: Optional[BaseException] = exception
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            steps = [
+                (step.filename, step.lineno, step.name, self._mask_sensitive_data(step.line or ""))
+                for step in traceback.extract_tb(current.__traceback__)
+            ]
+            kind = type(current)
+            module = "" if kind.__module__ in ("builtins", "__main__") else f"{kind.__module__}."
+            lines = [
+                "Traceback (most recent call last):\n"
+                + "".join(traceback.StackSummary.from_list(steps).format())
+                + f"{module}{kind.__qualname__}: {self._exception_text(current)}"
+            ]
+            notes = getattr(current, "__notes__", None)
+            if isinstance(notes, (list, tuple)):
+                lines += [self._mask_sensitive_data(n) for n in notes if isinstance(n, str)]
+            # The exceptions of an ExceptionGroup, which Python 3.9 does not have.
+            if any(c.__name__ == "BaseExceptionGroup" for c in type(current).__mro__):
+                for number, grouped in enumerate(current.exceptions, 1):
+                    trace = self._format_stack_trace(grouped, seen)
+                    if trace:
+                        lines.append(textwrap.indent(f"Exception {number}:\n{trace}", "  "))
+            parts.append("\n".join(lines))
+            if current.__cause__ is not None or current.__suppress_context__:
+                current = current.__cause__
+            else:
+                current = current.__context__
+        return "\n\nCaused by:\n".join(parts)
+
     def log_exception(
         self, exception: Exception, context: Optional[Dict[str, Any]] = None, **kwargs
     ):
@@ -328,7 +390,7 @@ class BuckarooLoggingObserver:
         log_message = [
             f"EXCEPTION [{request_id}]",
             f"Type: {type(exception).__name__}",
-            f"Message: {str(exception)}",
+            f"Message: {self._exception_text(exception)}",
         ]
 
         if context:
@@ -338,10 +400,8 @@ class BuckarooLoggingObserver:
             log_message.append(f"Additional Info: {self._format_json(kwargs)}")
 
         # Include stack trace for debug level
-        import traceback
-
         if self.logger.isEnabledFor(logging.DEBUG):
-            log_message.append(f"Stack Trace:\n{traceback.format_exc()}")
+            log_message.append(f"Stack Trace:\n{self._format_stack_trace(exception)}")
 
         self.logger.error("\n".join(log_message))
 

@@ -7,6 +7,9 @@ with an HMAC-SHA256 hash carried in the
 the hash from the URL, method, body, and merchant credentials, then
 compares constant-time.
 
+Buckaroo sends a message again when the endpoint does not answer with success.
+The integration has to make sure that it handles each message only once.
+
 Module file is ``json_reply.py`` (not ``json.py``) to avoid shadowing the
 stdlib :mod:`json`. Class name is :class:`Json` for parity with the PHP SDK.
 """
@@ -16,8 +19,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac as _hmac
+import re
 from typing import Optional, Union
 from urllib.parse import quote
+
+# The format Buckaroo uses: a Unix time in seconds and a GUID without dashes.
+_TIMESTAMP = re.compile(r"[0-9]{10}")
+_NONCE = re.compile(r"[0-9a-f]{32}", re.IGNORECASE | re.ASCII)
 
 
 class Json:
@@ -48,6 +56,8 @@ class Json:
         provided_hash = parts[1]
         nonce = parts[2]
         timestamp = parts[3]
+        if not _TIMESTAMP.fullmatch(timestamp) or not _NONCE.fullmatch(nonce):
+            return False
 
         content_b64 = self._md5_b64(body)
         encoded_url = self._encode_url(uri)

@@ -43,7 +43,7 @@ def print_response(label, response):
     print(f"  {label}")
     print(f"{'─' * 55}")
     print(f"  HTTP status   : {response.status_code}")
-    print(f"  Success       : {response.success}")
+    print(f"  Paid          : {response.is_successful()}")
     if response.status:
         print(f"  Buckaroo code : {response.status.code.code} — {response.status.code.description}")
     print(f"  Pending       : {response.is_pending()}")
@@ -126,14 +126,17 @@ def example_parse_push(push_body: dict = _EXAMPLE_PUSH_BODY):
     unwrap it, then feed it to :class:`PaymentResponse` the same way the SDK
     does for a direct API response (under a ``data`` key).
 
-    Note: ``is_successful()`` relies on a convenience flag that only
-    ``BuckarooResponse`` (the HTTP-layer wrapper) sets, so it doesn't apply
-    to a ``PaymentResponse`` built directly from a push body — compare the
-    status code instead, as below.
+    Note: ``is_successful()`` also requires an HTTP 2xx answer, which a
+    ``PaymentResponse`` built directly from a push body does not carry —
+    compare the status code instead, as below. A partial payment has status
+    190 too, so check ``is_partially_paid()`` as well.
     """
     transaction = push_body["Transaction"]
     response = PaymentResponse({"data": transaction})
-    successful = bool(response.status) and response.status.code.code == BuckarooStatusCode.SUCCESS
+    successful = (
+        response.buckaroo_status_code == BuckarooStatusCode.SUCCESS
+        and not response.is_partially_paid()
+    )
 
     print(f"\n{'─' * 55}")
     print("  Push notification — POS transaction complete")

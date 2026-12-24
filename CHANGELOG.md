@@ -6,6 +6,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Released]
 
+## [1.2.2]
+- BTI-2401 Send a POST request only once after a timeout or server error. A timeout now raises `BuckarooTimeoutError`, a subclass of `BuckarooApiError`
+- BTI-2402 Read the payment outcome from the response, so `is_successful()` is correct
+- BTI-2468 Improve JSON reply validation handling
+- BTI-2469 Validate form replies over the values as received. `HttpPost` no longer URL-decodes the values: pass them decoded exactly once, as web frameworks deliver them
+- BTI-2470 Accept the pay link in Pay Per Email push messages and returns
+- BTI-2537 Improve exception logging
+- BTI-2535 Improve log masking setting. `BUCKAROO_LOG_MASK_SENSITIVE` turns masking off only with `false`, `0`, `no` or `off`
+- BTI-2534 Improve retry fallback
+- BTI-2533 Improve handling of incomplete gateway answers. They now raise `BuckarooTimeoutError`, with every HTTP strategy
+- BTI-2525 Describe how to handle a push message that is sent again
+- BTI-2524 Improve JSON reply validation. The nonce must have the format Buckaroo uses: 32 hexadecimal characters
+- BTI-2526 Improve website key handling in form replies. Pass `store_key` to `HttpPost`: leaving it out now gives a warning, and it will be required in the next major version
+- BTI-2523 Describe how to validate a form reply and confirm the status of the payment
+- BTI-2527 Improve the logging observer
+- BTI-2528 Improve culture parameter handling
+- BTI-2529 Improve the payment outcome for partial payments: `is_successful()` is true only when the full amount is paid, and the new `is_partially_paid()` recognises a partial payment
+- BTI-2522 Improve Marketplaces parameter handling
+- BTI-2536 Improve parameter masking in the logging observer
+
 ## [1.2.1]
 - BTI-2389 Improvements
 

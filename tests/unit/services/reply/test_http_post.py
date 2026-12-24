@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from hashlib import sha1
 
 import pytest
@@ -46,10 +47,11 @@ class TestComputeSignature:
         expected = sha1(f"add_b=2brq_a=1cust_c=3{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
-    def test_url_decodes_values(self):
+    @pytest.mark.parametrize("value", ["hello+world", "hello world", "100%25", "50% off"])
+    def test_signs_values_as_given(self, value):
         h = HttpPost(SECRET, store_key=STORE)
-        params = {"brq_x": "hello+world"}
-        expected = sha1(f"brq_x=hello world{SECRET}".encode("utf-8")).hexdigest()
+        params = {"brq_x": value}
+        expected = sha1(f"brq_x={value}{SECRET}".encode("utf-8")).hexdigest()
         assert h.compute_signature(params) == expected
 
     def test_handles_empty_value(self):
@@ -104,6 +106,40 @@ class TestValidate:
         assert HttpPost(SECRET, store_key=STORE).validate(params) is False
 
 
+class TestValuesAsReceived:
+    @pytest.mark.parametrize("value", ["a+b", "50%25", "%41", "50% off", "a b", "caf\u00e9"])
+    def test_accepts_signed_value(self, value):
+        params = {"brq_description": value, "brq_websitekey": STORE}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is True
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("brq_transactions", "AB%431"),
+            ("brq_invoicenumber", "INV%2D1"),
+            ("brq_description", "two+words"),
+            ("brq_websitekey", "store%6Bey"),
+        ],
+    )
+    def test_rejects_value_encoded_again(self, field, value):
+        params = {
+            "brq_description": "two words",
+            "brq_invoicenumber": "INV-1",
+            "brq_transactions": "ABC1",
+            "brq_websitekey": STORE,
+        }
+        params["brq_signature"] = _sign(params)
+        h = HttpPost(SECRET, store_key=STORE)
+        assert h.validate(params) is True
+        assert h.validate({**params, field: value}) is False
+
+    def test_rejects_non_ascii_store_key(self):
+        params = {"brq_amount": "10.00", "brq_websitekey": "st\u00f6re"}
+        params["brq_signature"] = _sign(params)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
+
 class TestConstruction:
     @pytest.mark.parametrize("secret_key", ["", "   ", None])
     def test_rejects_empty_secret_key(self, secret_key):
@@ -120,6 +156,19 @@ class TestConstruction:
         assert h.secret_key == "sec"
         assert h.store_key == "store"
 
+    @pytest.mark.parametrize("kwargs", [{}, {"store_key": None}])
+    def test_warns_without_store_key(self, kwargs):
+        with pytest.warns(FutureWarning, match="Pass store_key") as caught:
+            HttpPost(SECRET, **kwargs)
+        assert len(caught) == 1
+        assert caught[0].filename == __file__
+
+    def test_does_not_warn_with_store_key(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            HttpPost(SECRET, store_key=STORE)
+
+    @pytest.mark.filterwarnings("ignore:HttpPost without store_key:FutureWarning")
     def test_store_key_is_optional(self):
         h = HttpPost(SECRET)
         assert h.store_key is None
@@ -169,6 +218,7 @@ class TestSignedFieldRules:
     def test_rejects_malformed_signed_key(self, key):
         assert _validate({key: "190", "brq_amount": "10.00"}) is False
 
+    @pytest.mark.filterwarnings("ignore:HttpPost without store_key:FutureWarning")
     def test_rules_apply_without_store_key(self):
         params = {"add_note": "xbrq_amount=100.00", "brq_amount": "0.01"}
         params["brq_signature"] = _sign(params)
@@ -189,3 +239,41 @@ class TestSignedFieldRules:
             "CUST_CustomerBillingCompany": "Example add_ventures",
         }
         assert _validate(params) is True
+
+
+class TestPayLink:
+    KEY = "brq_SERVICE_payperemail_PayLink"
+    TRX = "49751721149C447D8F22DE9499DAB0AB"
+    LINK = f"https://testcheckout.buckaroo.nl/html/?brq_paydirect_trx={TRX}"
+
+    @pytest.mark.parametrize(
+        "key", [KEY, "BRQ_SERVICE_PAYPEREMAIL_PAYLINK", "brq_service_x_paylink"]
+    )
+    def test_accepts_pay_link(self, key):
+        assert _validate({key: self.LINK, "brq_statuscode": "190"}) is True
+
+    def test_rejects_changed_pay_link(self):
+        params = {self.KEY: self.LINK, "brq_websitekey": STORE}
+        params["brq_signature"] = _sign(params)
+        params[self.KEY] = self.LINK.replace(self.TRX, "0" * 32)
+        assert HttpPost(SECRET, store_key=STORE).validate(params) is False
+
+    @pytest.mark.parametrize("key", ["add_note", "brq_description", "brq_service_ideal_link"])
+    def test_rejects_pay_link_in_other_field(self, key):
+        assert _validate({key: self.LINK, "brq_statuscode": "190"}) is False
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            f"{LINK}brq_statuscode=190",
+            f"{LINK}&brq_statuscode=190",
+            f"{LINK}\n",
+            f"x{LINK}",
+            LINK.replace("https", "http"),
+            LINK[:-1],
+            LINK.replace("/html/", "/brq_amount=1/"),
+            LINK.replace("brq_paydirect_trx", "brq_statuscode"),
+        ],
+    )
+    def test_rejects_other_value_in_pay_link_field(self, value):
+        assert _validate({self.KEY: value, "brq_statuscode": "690"}) is False

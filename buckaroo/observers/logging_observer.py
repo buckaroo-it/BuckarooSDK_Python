@@ -9,10 +9,33 @@ and stdout logging with configurable log levels and formats.
 import logging
 import json
 import os
+import re
 import sys
+import textwrap
+import traceback
 from typing import Optional, Dict, Any
 from enum import Enum
 from dataclasses import dataclass
+
+from buckaroo.exceptions._parameter_validation_error import (
+    ParameterValidationError,
+    RequiredParameterMissingError,
+)
+
+
+# "pin" is also part of ordinary words such as "shipping". A name must end in it or
+# have it as a separate part ("cardPinValue"), and a text must give it a value.
+_CAMEL_CASE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_PIN_NAME = re.compile(r"pin$|(^|[_\W])pin[_\W\d]", re.IGNORECASE)
+_PIN_TEXT = re.compile(
+    r"pin[\"']?\s*[:=]\W{0,3}\d"  # IntersolvePIN=1234
+    r"|(\b|_)pin([\s_-]?(code|number|value))?\W{0,5}\d"  # PIN 1234, PIN code: 1234
+    r"|name[\"']?\s*[:=]\s*[\"'][^\"']*pin[\"']",  # "Name": "IntersolvePIN", "Value": ...
+    re.IGNORECASE,
+)
+
+# An action name that contains a sensitive name but no sensitive data.
+_ACTION_NAME = "paywithsecuritycode"
 
 
 class LogLevel(Enum):
@@ -47,6 +70,10 @@ class LogConfig:
     mask_sensitive_data: bool = True
     log_format: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     date_format: str = "%Y-%m-%d %H:%M:%S"
+
+
+# Their texts name parameters and types, never a value.
+_PARAMETER_ERRORS = (ParameterValidationError, RequiredParameterMissingError)
 
 
 class BuckarooLoggingObserver:
@@ -84,6 +111,25 @@ class BuckarooLoggingObserver:
             "pan",
             "expirydate",
             "encryptedcarddata",
+            "encrypted_card_data",
+            "expiry_date",
+            "client_secret",
+            "clientsecret",
+            "secretkey",
+            "storekey",
+            "accountnumber",
+            "security_code",
+            "securitycode",
+            "validation_code",
+            "validationcode",
+            "voucher_code",
+            "vouchercode",
+            "pin_code",
+            "pincode",
+            "session_id",
+            "sessionid",
+            "payment_data",
+            "paymentdata",
         }
 
     def _setup_logger(self) -> logging.Logger:
@@ -116,11 +162,25 @@ class BuckarooLoggingObserver:
 
         return logger
 
+    def _is_sensitive_name(self, name: str) -> bool:
+        """Check if the name of a field, parameter or setting is sensitive."""
+        lowered = name.lower().replace("-", "_")
+        return any(s in lowered for s in self._sensitive_fields) or bool(
+            _PIN_NAME.search(_CAMEL_CASE.sub("_", name))
+        )
+
+    def _is_sensitive_text(self, text: str) -> bool:
+        """Check if a text value may contain sensitive data."""
+        lowered = text.lower().replace(_ACTION_NAME, "")
+        return any(s in lowered for s in self._sensitive_fields) or bool(
+            _PIN_TEXT.search(_CAMEL_CASE.sub("_", text))
+        )
+
     def _is_sensitive_parameter_pair(self, data: dict) -> bool:
         """Check if a dict is a Buckaroo Name/Value pair where Name is sensitive."""
-        name_val = data.get("Name", "")
+        name_val = " ".join(str(v) for k, v in data.items() if str(k).lower() == "name")
         if isinstance(name_val, str) and name_val:
-            return any(s in name_val.lower() for s in self._sensitive_fields)
+            return self._is_sensitive_name(name_val)
         return False
 
     def _mask_sensitive_data(self, data: Any) -> Any:
@@ -128,7 +188,7 @@ class BuckarooLoggingObserver:
         Recursively mask sensitive data in dictionaries and strings.
 
         Args:
-            data: Data to mask (dict, list, str, or other)
+            data: Data to mask (dict, list, tuple, str, or other)
 
         Returns:
             Data with sensitive fields masked
@@ -139,23 +199,35 @@ class BuckarooLoggingObserver:
         if isinstance(data, dict):
             masked = {}
             for key, value in data.items():
-                key_lower = key.lower()
-                if any(sensitive in key_lower for sensitive in self._sensitive_fields):
+                if self._is_sensitive_name(key):
                     masked[key] = "***MASKED***"
-                elif key == "Value" and self._is_sensitive_parameter_pair(data):
+                elif key.lower() == "value" and self._is_sensitive_parameter_pair(data):
                     masked[key] = "***MASKED***"
                 else:
                     masked[key] = self._mask_sensitive_data(value)
             return masked
-        elif isinstance(data, list):
+        elif isinstance(data, (list, tuple)):
             return [self._mask_sensitive_data(item) for item in data]
         elif isinstance(data, str):
             # Basic masking for potential sensitive data in strings
-            if any(sensitive in data.lower() for sensitive in self._sensitive_fields):
+            if self._is_sensitive_text(data):
                 return "***POTENTIALLY_SENSITIVE***"
             return data
         else:
             return data
+
+    def _mask_setting_value(self, value: Any) -> Any:
+        """Mask a setting value, or leave it out when it cannot be masked."""
+        if not self.config.mask_sensitive_data:
+            return value
+        try:
+            if not isinstance(value, (dict, list, tuple)):
+                return self._mask_sensitive_data(str(value))
+            masked = self._mask_sensitive_data(value)
+            json.dumps(masked)  # fails when it holds an object that was not checked
+            return masked
+        except Exception:
+            return "***VALUE_OMITTED***"
 
     def _format_json(self, data: Any) -> str:
         """Format data as pretty JSON string."""
@@ -251,6 +323,57 @@ class BuckarooLoggingObserver:
         else:
             self.logger.error("\n".join(log_message))
 
+    def _exception_text(self, exception: BaseException) -> str:
+        """The masked text of an exception, also when it cannot be converted to text.
+
+        A text is masked as a whole, like other texts in the log. Only the parameter
+        errors of the SDK stay readable: "Required parameter 'iban' is missing".
+        """
+        try:
+            text = str(exception)
+        except Exception:
+            return "<no readable text>"
+        # Not for subclasses: their texts can contain anything.
+        return text if type(exception) in _PARAMETER_ERRORS else self._mask_sensitive_data(text)
+
+    def _format_stack_trace(self, exception: BaseException, seen: Optional[set] = None) -> str:
+        """Format the stack trace of an exception and of the exceptions that led to it.
+
+        The texts and source lines are masked. The type of each exception and the file,
+        line number and function of each step always stay readable.
+        """
+        parts = []
+        seen = set() if seen is None else seen
+        current: Optional[BaseException] = exception
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            steps = [
+                (step.filename, step.lineno, step.name, self._mask_sensitive_data(step.line or ""))
+                for step in traceback.extract_tb(current.__traceback__)
+            ]
+            kind = type(current)
+            module = "" if kind.__module__ in ("builtins", "__main__") else f"{kind.__module__}."
+            lines = [
+                "Traceback (most recent call last):\n"
+                + "".join(traceback.StackSummary.from_list(steps).format())
+                + f"{module}{kind.__qualname__}: {self._exception_text(current)}"
+            ]
+            notes = getattr(current, "__notes__", None)
+            if isinstance(notes, (list, tuple)):
+                lines += [self._mask_sensitive_data(n) for n in notes if isinstance(n, str)]
+            # The exceptions of an ExceptionGroup, which Python 3.9 does not have.
+            if any(c.__name__ == "BaseExceptionGroup" for c in type(current).__mro__):
+                for number, grouped in enumerate(current.exceptions, 1):
+                    trace = self._format_stack_trace(grouped, seen)
+                    if trace:
+                        lines.append(textwrap.indent(f"Exception {number}:\n{trace}", "  "))
+            parts.append("\n".join(lines))
+            if current.__cause__ is not None or current.__suppress_context__:
+                current = current.__cause__
+            else:
+                current = current.__context__
+        return "\n\nCaused by:\n".join(parts)
+
     def log_exception(
         self, exception: Exception, context: Optional[Dict[str, Any]] = None, **kwargs
     ):
@@ -267,7 +390,7 @@ class BuckarooLoggingObserver:
         log_message = [
             f"EXCEPTION [{request_id}]",
             f"Type: {type(exception).__name__}",
-            f"Message: {str(exception)}",
+            f"Message: {self._exception_text(exception)}",
         ]
 
         if context:
@@ -277,10 +400,8 @@ class BuckarooLoggingObserver:
             log_message.append(f"Additional Info: {self._format_json(kwargs)}")
 
         # Include stack trace for debug level
-        import traceback
-
         if self.logger.isEnabledFor(logging.DEBUG):
-            log_message.append(f"Stack Trace:\n{traceback.format_exc()}")
+            log_message.append(f"Stack Trace:\n{self._format_stack_trace(exception)}")
 
         self.logger.error("\n".join(log_message))
 
@@ -317,8 +438,7 @@ class BuckarooLoggingObserver:
             log_message.append(f"Currency: {currency}")
 
         if kwargs:
-            masked_kwargs = self._mask_sensitive_data(kwargs)
-            log_message.append(f"Details: {self._format_json(masked_kwargs)}")
+            log_message.append(f"Details: {self._format_json(kwargs)}")
 
         self.logger.info("\n".join(log_message))
 
@@ -326,17 +446,22 @@ class BuckarooLoggingObserver:
         """
         Log configuration changes.
 
+        Both values are masked when the name of the setting is sensitive.
+
         Args:
             config_name: Name of the configuration parameter
             old_value: Previous value
             new_value: New value
             **kwargs: Additional context
         """
+        if self.config.mask_sensitive_data and self._is_sensitive_name(str(config_name)):
+            old_value = new_value = "***MASKED***"
+
         log_message = [
             "CONFIG CHANGE",
             f"Parameter: {config_name}",
-            f"Old Value: {self._mask_sensitive_data(old_value)}",
-            f"New Value: {self._mask_sensitive_data(new_value)}",
+            f"Old Value: {self._mask_setting_value(old_value)}",
+            f"New Value: {self._mask_setting_value(new_value)}",
         ]
 
         if kwargs:
@@ -498,6 +623,17 @@ def create_logger(
     return BuckarooLoggingObserver(config)
 
 
+def mask_sensitive_data_from_env() -> bool:
+    """
+    Read BUCKAROO_LOG_MASK_SENSITIVE.
+
+    Only false, 0, no or off turns masking off, in any case and with spaces
+    around it. Any other value keeps it on.
+    """
+    value = os.getenv("BUCKAROO_LOG_MASK_SENSITIVE", "true")
+    return value.strip().lower() not in ("false", "0", "no", "off")
+
+
 def create_logger_from_env() -> BuckarooLoggingObserver:
     """
     Create logger from environment variables.
@@ -506,7 +642,8 @@ def create_logger_from_env() -> BuckarooLoggingObserver:
         BUCKAROO_LOG_LEVEL: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
         BUCKAROO_LOG_DESTINATION: Destination (stdout, file, both)
         BUCKAROO_LOG_FILE: Log file path
-        BUCKAROO_LOG_MASK_SENSITIVE: Whether to mask sensitive data (true/false)
+        BUCKAROO_LOG_MASK_SENSITIVE: Whether to mask sensitive data. On, unless the
+            value is false, 0, no or off
 
     Returns:
         Configured logging observer
@@ -522,7 +659,7 @@ def create_logger_from_env() -> BuckarooLoggingObserver:
     )
 
     log_file = os.getenv("BUCKAROO_LOG_FILE", "buckaroo_sdk.log")
-    mask_sensitive = os.getenv("BUCKAROO_LOG_MASK_SENSITIVE", "true").lower() == "true"
+    mask_sensitive = mask_sensitive_data_from_env()
 
     config = LogConfig(
         level=level, destination=destination, log_file=log_file, mask_sensitive_data=mask_sensitive

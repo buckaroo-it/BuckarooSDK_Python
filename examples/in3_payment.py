@@ -32,7 +32,7 @@ def print_response(label, response):
     print(f"  {label}")
     print(f"{'─' * 55}")
     print(f"  HTTP status   : {response.status_code}")
-    print(f"  Success       : {response.success}")
+    print(f"  Paid          : {response.is_successful()}")
     if response.status:
         print(f"  Buckaroo code : {response.status.code.code} — {response.status.code.description}")
     if response.requires_action():

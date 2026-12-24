@@ -18,6 +18,17 @@ class CurlStrategy(HttpStrategy):
     using the curl command available on most systems.
     """
 
+    # curl exit codes: proxy or host not resolved, connection not established,
+    # TLS handshake failed, certificate rejected, refused by a SOCKS proxy.
+    _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7, 35, 60, 97)
+    # curl exit codes: curl itself, the URL, a certificate file or the TLS
+    # settings cannot be used. curl stops before it connects.
+    _UNUSABLE_EXIT_CODES = (2, 3, 4, 53, 54, 58, 59, 66, 77)
+    # curl exit codes with a complete answer: success, and an HTTP error status.
+    _ANSWERED_EXIT_CODES = (0, 22)
+    # curl exit code for --max-time reached.
+    _TIMEOUT_EXIT_CODE = 28
+
     def __init__(self):
         super().__init__()
 
@@ -48,6 +59,9 @@ class CurlStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
+            ValueError: If a header contains a line break. Nothing is sent.
+            TimeoutError: If the request was sent and no response arrived in
+                time, or only a part of it. The gateway may have processed it.
             Exception: If the request fails
         """
         # Build curl command
@@ -60,17 +74,23 @@ class CurlStrategy(HttpStrategy):
 
         # Keep credentials and payloads off the process command line.
         config_lines = []
-        for key, value in {**self._default_headers, **(headers or {})}.items():
+        all_headers = {**self._default_headers, **(headers or {})}
+        self.check_headers(all_headers)
+        for key, value in all_headers.items():
             config_lines.append(f"header = {self._quote_config_value(f'{key}: {value}')}")
         if data and method.upper() in ["POST", "PUT", "PATCH"]:
             config_lines.append(f"data-raw = {self._quote_config_value(data)}")
         config_input = "\n".join(config_lines) + "\n"
 
-        # Execute curl with retry logic
+        # Execute curl with retry logic. A request that may have reached the
+        # gateway is only sent again when it is a GET: a POST creates a
+        # transaction and its HMAC nonce must be unique per request.
         if self._retry_attempts <= 0:
             raise Exception("Request failed after all retry attempts")
-        last_exception = None
+        effective_timeout = timeout or self._timeout
+        replay_safe = method.upper() == "GET"
         for attempt in range(self._retry_attempts):
+            last_attempt = attempt == self._retry_attempts - 1
             try:
                 result = subprocess.run(
                     cmd,
@@ -78,26 +98,50 @@ class CurlStrategy(HttpStrategy):
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
-                    timeout=timeout or self._timeout,
+                    errors="replace",  # an answer can stop halfway a character
+                    timeout=effective_timeout,
                     check=False,  # Don't raise on non-zero exit codes
                 )
-
-                return self._parse_curl_output(result)
-
             except subprocess.TimeoutExpired:
-                last_exception = Exception(
-                    f"Request timeout after {timeout or self._timeout} seconds"
-                )
-                if attempt == self._retry_attempts - 1:
-                    raise last_exception
+                error = TimeoutError(f"Request timeout after {effective_timeout} seconds")
             except subprocess.SubprocessError as e:
-                last_exception = Exception(f"Curl command failed: {str(e)}")
-                if attempt == self._retry_attempts - 1:
-                    raise last_exception
+                error = Exception(f"Curl command failed: {str(e)}")
             except Exception as e:
-                last_exception = Exception(f"Request failed: {str(e)}")
-                if attempt == self._retry_attempts - 1:
-                    raise last_exception
+                error = Exception(f"Request failed: {str(e)}")
+            else:
+                # Output means that a server answered, for example with a
+                # redirect to a host that could not be reached.
+                if not result.stdout and self._is_unusable(result):
+                    raise Exception(f"Request failed: {result.stderr.strip()}")
+                if not result.stdout and self._is_connect_failure(result):
+                    # No connection was made, so nothing was sent: safe to
+                    # retry for every method.
+                    if last_attempt:
+                        raise Exception("Connection error - check your internet connection")
+                    continue
+                if result.returncode in self._ANSWERED_EXIT_CODES:
+                    return self._parse_curl_output(result)
+                if result.returncode == self._TIMEOUT_EXIT_CODE:
+                    error = TimeoutError(f"Request timeout after {effective_timeout} seconds")
+                else:
+                    error = self._incomplete_answer_error(result.stderr.strip())
+
+            if last_attempt or not replay_safe:
+                raise error
+
+    def _is_unusable(self, result: subprocess.CompletedProcess) -> bool:
+        """True when curl stopped before it tried to connect."""
+        # Exit code 1 is an unknown protocol in the URL, or an answer that is not HTTP.
+        return result.returncode in self._UNUSABLE_EXIT_CODES or (
+            result.returncode == 1 and "HTTP/0.9" not in result.stderr
+        )
+
+    def _is_connect_failure(self, result: subprocess.CompletedProcess) -> bool:
+        """True when there was no connection to the gateway to send the request over."""
+        # Exit code 56 is a lost connection, but also a proxy that refuses the tunnel.
+        return result.returncode in self._CONNECT_FAILURE_EXIT_CODES or (
+            result.returncode == 56 and "CONNECT" in result.stderr
+        )
 
     def _build_curl_command(
         self,
@@ -131,6 +175,7 @@ class CurlStrategy(HttpStrategy):
             "--max-time",
             str(timeout),
             "--include",  # Include headers in output
+            "--suppress-connect-headers",  # But not those of a proxy
         ]
 
         # SSL verification

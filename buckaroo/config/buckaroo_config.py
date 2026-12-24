@@ -37,7 +37,8 @@ class BuckarooConfig:
         environment (Environment): The API environment (test/live).
         api_version (ApiVersion): The API version to use.
         timeout (int): Request timeout in seconds.
-        retry_attempts (int): Number of retry attempts for failed requests.
+        retry_attempts (int): Number of retry attempts. Applies to GET requests and to
+            requests that could not connect. A POST that was sent is never repeated.
         retry_delay (float): Delay between retry attempts in seconds.
         logging_enabled (bool): Whether to enable SDK logging.
         verify_ssl (bool): Whether to verify SSL certificates.
@@ -62,7 +63,7 @@ class BuckarooConfig:
     logging_enabled: bool = True
     verify_ssl: bool = True
     custom_endpoint: Optional[str] = None
-    user_agent: str = "BuckarooSDK-Python/1.2.1"
+    user_agent: str = "BuckarooSDK-Python/1.2.2"
     max_redirects: int = 5
 
     def __post_init__(self):

@@ -146,6 +146,32 @@ response = (
 
 Service codes for every payment method are listed in the [API reference](https://docs.buckaroo.io/reference).
 
+### Validating a push or return
+
+Buckaroo sends the result of a payment to your push URL and return URL. Validate a form reply with your Store key and Secret key, and pass the values as your web framework delivers them:
+
+```python
+from buckaroo.models.payment_response import PaymentResponse
+from buckaroo.services.reply import HttpPost
+
+if not HttpPost("SECRET_KEY", store_key="STORE_KEY").validate(params):
+    raise ValueError("invalid reply")
+
+# Request the status from Buckaroo before you update the order
+fields = {name.lower(): value for name, value in params.items()}
+answer = client.http_client.get(f"/json/Transaction/Status/{fields['brq_transactions']}")
+payment = PaymentResponse(answer.to_dict())
+
+if payment.is_successful() and payment.amount_debit:
+    print("paid:", payment.invoice, payment.amount_debit, payment.currency)
+elif payment.is_successful() and payment.amount_credit:
+    print("refunded:", payment.invoice, payment.amount_credit, payment.currency)
+```
+
+The names of the reply fields can be in capitals, depending on your settings in the Plaza. Buckaroo also sends a push for a refund, which has status 190 too. For an authorization, status 190 means that the amount is reserved. It is paid after the capture.
+
+Treat a valid reply as a signal that something changed, not as the result itself. Take the status, invoice number and amount from the answer to the status request, and compare them with your order.
+
 ---
 
 ## Buckaroo solutions

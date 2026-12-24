@@ -7,6 +7,9 @@ in the ``brq_signature`` field of the form body.
 
 Pass the values as the web framework delivers them, URL-decoded exactly once.
 The signature is computed over the values as given.
+
+Use a valid reply as a signal that something changed, and request the status of
+the transaction from Buckaroo before acting on it.
 """
 
 from __future__ import annotations

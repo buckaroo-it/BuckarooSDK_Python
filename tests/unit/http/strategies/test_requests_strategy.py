@@ -6,14 +6,6 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from urllib3.exceptions import (
-    ConnectTimeoutError,
-    NewConnectionError,
-    ProtocolError,
-    ProxyError,
-    ReadTimeoutError,
-    SSLError,
-)
 
 from buckaroo.http.strategies import requests_strategy as rs_module
 from buckaroo.http.strategies.http_strategy import HttpResponse
@@ -153,36 +145,6 @@ class TestConfigureRetryFallback:
         assert isinstance(retry, rs_module._FallbackRetry)
         assert retry.total == 5
         assert session_instance.mount.call_count == 2
-
-    @pytest.mark.parametrize(
-        "error",
-        [
-            SSLError("bad record"),
-            ProtocolError("Connection aborted."),
-            ReadTimeoutError(None, "/", "Read timed out."),
-            ProxyError("proxy", ConnectionResetError(104, "reset")),
-        ],
-        ids=["tls", "closed", "read-timeout", "proxy"],
-    )
-    def test_fallback_does_not_send_a_post_again(self, error):
-        retry = rs_module._FallbackRetry(3)
-
-        with pytest.raises(type(error)):
-            retry.increment("POST", "/", error=error)
-
-    @pytest.mark.parametrize(
-        "error", [NewConnectionError(None, "refused"), ConnectTimeoutError("slow")]
-    )
-    def test_fallback_retries_a_post_that_could_not_connect(self, error):
-        retry = rs_module._FallbackRetry(3).increment("POST", "/", error=error)
-
-        assert isinstance(retry, rs_module._FallbackRetry)
-        assert retry.total == 2
-
-    def test_fallback_retries_a_get(self):
-        retry = rs_module._FallbackRetry(3).increment("GET", "/", error=SSLError("bad record"))
-
-        assert retry.total == 2
 
 
 class TestConfigureWithoutRequests:

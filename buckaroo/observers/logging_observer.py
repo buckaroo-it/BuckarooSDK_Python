@@ -118,7 +118,7 @@ class BuckarooLoggingObserver:
 
     def _is_sensitive_parameter_pair(self, data: dict) -> bool:
         """Check if a dict is a Buckaroo Name/Value pair where Name is sensitive."""
-        name_val = data.get("Name", "")
+        name_val = " ".join(str(v) for k, v in data.items() if str(k).lower() == "name")
         if isinstance(name_val, str) and name_val:
             return any(s in name_val.lower() for s in self._sensitive_fields)
         return False
@@ -142,7 +142,7 @@ class BuckarooLoggingObserver:
                 key_lower = key.lower()
                 if any(sensitive in key_lower for sensitive in self._sensitive_fields):
                     masked[key] = "***MASKED***"
-                elif key == "Value" and self._is_sensitive_parameter_pair(data):
+                elif key.lower() == "value" and self._is_sensitive_parameter_pair(data):
                     masked[key] = "***MASKED***"
                 else:
                     masked[key] = self._mask_sensitive_data(value)

@@ -7,6 +7,9 @@ with an HMAC-SHA256 hash carried in the
 the hash from the URL, method, body, and merchant credentials, then
 compares constant-time.
 
+Buckaroo sends a message again when the endpoint does not answer with success.
+The integration has to make sure that it handles each message only once.
+
 Module file is ``json_reply.py`` (not ``json.py``) to avoid shadowing the
 stdlib :mod:`json`. Class name is :class:`Json` for parity with the PHP SDK.
 """

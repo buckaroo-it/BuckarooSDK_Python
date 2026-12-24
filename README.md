@@ -536,6 +536,8 @@ response = PaymentResponse({"data": transaction})
 ticket = response.get_service_parameter("Ticket")  # printable receipt text
 ```
 
+Buckaroo sends a push again when your endpoint does not answer with success. Make sure that your integration handles each message only once, for example by checking the current status of the order first.
+
 Runnable demo of both the Pay action and push parsing: [`examples/pos_payment.py`](https://github.com/buckaroo-it/BuckarooSDK_Python/blob/master/examples/pos_payment.py).
 
 ---

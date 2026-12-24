@@ -19,6 +19,7 @@ from buckaroo.observers import (
     LogDestination,
     LogConfig,
 )
+from buckaroo.observers.logging_observer import mask_sensitive_data_from_env
 from buckaroo.exceptions._authentication_error import AuthenticationError
 
 
@@ -69,7 +70,7 @@ class BuckarooConfig:
             log_level=log_level,
             log_destination=log_destination,
             log_file=os.getenv("BUCKAROO_LOG_FILE", "buckaroo_app.log"),
-            mask_sensitive_data=os.getenv("BUCKAROO_LOG_MASK_SENSITIVE", "true").lower() == "true",
+            mask_sensitive_data=mask_sensitive_data_from_env(),
             timeout=int(os.getenv("BUCKAROO_TIMEOUT", "30")),
             retry_attempts=int(os.getenv("BUCKAROO_RETRY_ATTEMPTS", "3")),
         )

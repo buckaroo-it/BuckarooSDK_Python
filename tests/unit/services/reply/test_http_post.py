@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from hashlib import sha1
 
 import pytest
@@ -155,6 +156,19 @@ class TestConstruction:
         assert h.secret_key == "sec"
         assert h.store_key == "store"
 
+    @pytest.mark.parametrize("kwargs", [{}, {"store_key": None}])
+    def test_warns_without_store_key(self, kwargs):
+        with pytest.warns(FutureWarning, match="Pass store_key") as caught:
+            HttpPost(SECRET, **kwargs)
+        assert len(caught) == 1
+        assert caught[0].filename == __file__
+
+    def test_does_not_warn_with_store_key(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            HttpPost(SECRET, store_key=STORE)
+
+    @pytest.mark.filterwarnings("ignore:HttpPost without store_key:FutureWarning")
     def test_store_key_is_optional(self):
         h = HttpPost(SECRET)
         assert h.store_key is None
@@ -204,6 +218,7 @@ class TestSignedFieldRules:
     def test_rejects_malformed_signed_key(self, key):
         assert _validate({key: "190", "brq_amount": "10.00"}) is False
 
+    @pytest.mark.filterwarnings("ignore:HttpPost without store_key:FutureWarning")
     def test_rules_apply_without_store_key(self):
         params = {"add_note": "xbrq_amount=100.00", "brq_amount": "0.01"}
         params["brq_signature"] = _sign(params)

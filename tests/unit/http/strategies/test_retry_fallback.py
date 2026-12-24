@@ -31,7 +31,13 @@ def test_fallback_does_not_send_a_post_again(error):
 
 
 @pytest.mark.parametrize(
-    "error", [NewConnectionError(None, "refused"), ConnectTimeoutError("slow")]
+    "error",
+    [
+        NewConnectionError(None, "refused"),
+        ConnectTimeoutError("slow"),
+        ProxyError("proxy", NewConnectionError(None, "refused")),
+    ],
+    ids=["refused", "connect-timeout", "proxy-refused"],
 )
 def test_fallback_retries_a_post_that_could_not_connect(error):
     retry = _FallbackRetry(3).increment("POST", "/", error=error)

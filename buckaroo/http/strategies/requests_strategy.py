@@ -44,8 +44,10 @@ class _FallbackRetry(Retry):
 
     def increment(self, method=None, url=None, response=None, error=None, *args, **kwargs):
         if error is not None and (method or "").upper() not in RETRYABLE_METHODS:
+            # A failure at the proxy holds the actual error as its last argument.
+            cause = error.args[-1] if type(error).__name__ == "ProxyError" else error
             # Refused connections and failed host lookups derive from this class.
-            if not any(c.__name__ == "ConnectTimeoutError" for c in type(error).__mro__):
+            if not any(c.__name__ == "ConnectTimeoutError" for c in type(cause).__mro__):
                 raise error
         return super().increment(method, url, response, error, *args, **kwargs)
 

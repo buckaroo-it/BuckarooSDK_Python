@@ -9,11 +9,24 @@ and stdout logging with configurable log levels and formats.
 import logging
 import json
 import os
+import re
 import sys
+import textwrap
 import traceback
 from typing import Optional, Dict, Any
 from enum import Enum
 from dataclasses import dataclass
+
+
+_MASKED = "***MASKED***"
+
+# Values that are recognised without a name in front of them.
+_SENSITIVE_VALUES = (
+    re.compile(r"\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}\b", re.IGNORECASE),  # IBAN
+    re.compile(r"(?<![\w.])\d(?:[ -]?\d){12,18}(?![\w.]\d|\w)"),  # card number
+    re.compile(r"(?<=://)[^/\s@]+(?=@)"),  # user and password in a URL
+    re.compile(r"\b(?:bearer|basic|hmac)\s+(?=\S*[\d=:])\S+", re.IGNORECASE),
+)
 
 
 class LogLevel(Enum):
@@ -252,27 +265,93 @@ class BuckarooLoggingObserver:
         else:
             self.logger.error("\n".join(log_message))
 
-    def _format_stack_trace(self, exception: BaseException) -> str:
+    def _mask_values_in_text(self, text: str) -> str:
+        """Mask the sensitive values in a text and keep the rest of it readable.
+
+        A name without a value, as in "parameter 'iban' is missing", is not sensitive.
+        """
+        if not self.config.mask_sensitive_data:
+            return text
+
+        # "card_number" also matches "card number" and "card-number". The other words
+        # are ordinary ones that contain a short name: company, Multibanco, Arabic.
+        ordinary = {
+            "pan": r"(?<!com)(?<!ja)(?<!ex)pan",
+            "iban": r"(?<!mult)iban",
+            "bic": r"(?<!ara)bic",
+        }
+        names = "|".join(
+            ordinary.get(field) or re.sub("[_-]", r"[\\s_-]?", field)
+            for field in sorted(self._sensitive_fields, key=len, reverse=True)
+        )
+        name = rf"(?:{names}|pin\b|pin[\s_-]?(?:code|number))[\w-]{{0,40}}[\"'\]]*"
+
+        # {"Name": "IBAN", "Value": ...}, in any order: nothing from there on is safe.
+        pair = re.search(
+            rf"\bname[\"']?\s*[:=]\s*[\"']?[^\"',;]{{0,40}}(?:{names}|pin\b)", text, re.IGNORECASE
+        )
+        if pair:
+            value = re.search(r"\bvalue[\"']?\s*[:=]", text, re.IGNORECASE)
+            end = min(pair.end(), value.end()) if value else pair.end()
+            text = f"{text[:end]} {_MASKED}"
+
+        # "password=...": a value can contain any character, so mask all that follows.
+        text = re.sub(
+            rf"({name}(?:\s+(?:value|is|was))?\s*(?:=>|[:=]))\s*\S.*",
+            rf"\1 {_MASKED}",
+            text,
+            count=1,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        # "cvc 123", "password is 'abc'"
+        text = re.sub(
+            rf"({name}(?:\s+(?:value|is|was))*\s+)(\"[^\"]+\"|'[^']+'|[^\s()]*\d[^\s()]*)",
+            rf"\1{_MASKED}",
+            text,
+            flags=re.IGNORECASE,
+        )
+        for pattern in _SENSITIVE_VALUES:
+            text = pattern.sub(_MASKED, text)
+        return text
+
+    def _exception_text(self, exception: BaseException) -> str:
+        """The masked text of an exception, also when it cannot be converted to text."""
+        try:
+            text = str(exception)
+        except Exception:
+            return "<no readable text>"
+        return self._mask_values_in_text(text)
+
+    def _format_stack_trace(self, exception: BaseException, seen: Optional[set] = None) -> str:
         """Format the stack trace of an exception and of the exceptions that led to it.
 
-        The texts and the source lines are masked. The file, line number and
-        function of each step always stay readable.
+        Sensitive values in the texts and source lines are masked. The file, line
+        number and function of each step always stay readable.
         """
         parts = []
-        seen = set()
+        seen = set() if seen is None else seen
         current: Optional[BaseException] = exception
         while current is not None and id(current) not in seen:
             seen.add(id(current))
             steps = [
-                (step.filename, step.lineno, step.name, self._mask_sensitive_data(step.line or ""))
+                (step.filename, step.lineno, step.name, self._mask_values_in_text(step.line or ""))
                 for step in traceback.extract_tb(current.__traceback__)
             ]
-            text = self._mask_sensitive_data(str(current))
-            parts.append(
+            lines = [
                 "Traceback (most recent call last):\n"
                 + "".join(traceback.StackSummary.from_list(steps).format())
-                + f"{type(current).__name__}: {text}"
-            )
+                + f"{type(current).__name__}: {self._exception_text(current)}"
+            ]
+            notes = getattr(current, "__notes__", None)
+            if isinstance(notes, (list, tuple)):
+                lines += [self._mask_values_in_text(n) for n in notes if isinstance(n, str)]
+            # The exceptions of an ExceptionGroup, which Python 3.9 does not have.
+            if any(c.__name__ == "BaseExceptionGroup" for c in type(current).__mro__):
+                for number, grouped in enumerate(current.exceptions, 1):
+                    trace = self._format_stack_trace(grouped, seen)
+                    if trace:
+                        lines.append(textwrap.indent(f"Exception {number}:\n{trace}", "  "))
+            parts.append("\n".join(lines))
             if current.__cause__ is not None or current.__suppress_context__:
                 current = current.__cause__
             else:
@@ -295,7 +374,7 @@ class BuckarooLoggingObserver:
         log_message = [
             f"EXCEPTION [{request_id}]",
             f"Type: {type(exception).__name__}",
-            f"Message: {self._mask_sensitive_data(str(exception))}",
+            f"Message: {self._exception_text(exception)}",
         ]
 
         if context:

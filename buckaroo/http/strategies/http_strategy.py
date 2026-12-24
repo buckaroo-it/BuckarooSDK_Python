@@ -55,6 +55,16 @@ class HttpStrategy(ABC):
         self._retry_delay = kwargs.get("retry_delay", 1.0)
         self._default_headers = kwargs.get("default_headers", {})
 
+    @staticmethod
+    def _incomplete_answer_error(detail: str = "") -> TimeoutError:
+        """Error for a request that was sent but got no complete answer.
+
+        A ``TimeoutError`` like any other missing answer, so that callers can
+        tell it apart from a request that was never sent.
+        """
+        message = "No complete answer received, the request may have been processed"
+        return TimeoutError(f"{message}: {detail}" if detail else message)
+
     @abstractmethod
     def configure(self, **kwargs) -> None:
         """Configure this strategy. Subclasses must implement this."""

@@ -345,7 +345,9 @@ class BuckarooApiError(BuckarooError):
 
 
 class BuckarooTimeoutError(BuckarooApiError):
-    """Raised when a request was sent and no response arrived within the timeout.
+    """Raised when a request was sent and no complete response arrived.
+
+    The gateway did not answer in time, or the connection closed too early.
 
     The outcome is unknown: the gateway may have processed the request. A POST
     is not sent again by the SDK, so check the transaction status before

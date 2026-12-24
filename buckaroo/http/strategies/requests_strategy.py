@@ -124,8 +124,8 @@ class RequestsStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
-            TimeoutError: If the request was sent and no response arrived in
-                time. The gateway may have processed it.
+            TimeoutError: If the request was sent and no complete response
+                arrived. The gateway may have processed it.
             Exception: If the request fails
         """
         if not self.session:
@@ -145,6 +145,11 @@ class RequestsStrategy(HttpStrategy):
         try:
             response = self.session.request(**request_kwargs)
 
+            # Older urllib3 versions do not raise when an answer stops early.
+            missing = getattr(response.raw, "length_remaining", None)
+            if isinstance(missing, int) and missing > 0:
+                raise self._incomplete_answer_error()
+
             return HttpResponse(
                 status_code=response.status_code,
                 headers=dict(response.headers),
@@ -158,9 +163,17 @@ class RequestsStrategy(HttpStrategy):
         except requests.exceptions.Timeout:
             raise self._timeout_error(timeout)
         except requests.exceptions.ConnectionError as e:
-            if self._is_read_timeout(e):
+            cause = self._connection_error_cause(e)
+            if type(cause).__name__ == "ReadTimeoutError":
                 raise self._timeout_error(timeout)
-            raise Exception("Connection error - check your internet connection")
+            if self._is_never_sent(cause) and not self._is_redirected(e, method, url):
+                raise Exception("Connection error - check your internet connection")
+            raise self._incomplete_answer_error()
+        except (
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError,
+        ):
+            raise self._incomplete_answer_error()
         except requests.exceptions.RequestException as e:
             raise Exception(f"Request failed: {str(e)}")
 
@@ -171,14 +184,42 @@ class RequestsStrategy(HttpStrategy):
         return TimeoutError("Request timeout")
 
     @staticmethod
-    def _is_read_timeout(error: Exception) -> bool:
-        """True when retries ran out on a response that never arrived.
+    def _connection_error_cause(error: Exception) -> Optional[Exception]:
+        """The urllib3 error behind a requests ``ConnectionError``.
 
-        requests reports that as a ``ConnectionError`` wrapping urllib3's
-        ``MaxRetryError``, whose ``reason`` is the read timeout.
+        When retries ran out it is the ``reason`` of a ``MaxRetryError``. A
+        failure at the proxy holds the actual error in ``original_error``.
         """
-        wrapped = error.args[0] if error.args else None
-        return type(getattr(wrapped, "reason", None)).__name__ == "ReadTimeoutError"
+        cause = error.args[0] if error.args else None
+        cause = getattr(cause, "reason", None) or cause
+        if type(cause).__name__ == "ProxyError":
+            cause = getattr(cause, "original_error", None) or cause
+        return cause
+
+    @staticmethod
+    def _is_never_sent(cause: Optional[Exception]) -> bool:
+        """True only when the error proves that no request reached the gateway.
+
+        That is when no connection was made, the proxy refused the tunnel, or
+        the certificate was rejected. Any other error can also occur after the
+        request was sent.
+        """
+        # Refused connections and failed host lookups derive from this class.
+        if any(c.__name__ == "ConnectTimeoutError" for c in type(cause).__mro__):
+            return True
+        if str(cause).startswith("Tunnel connection failed"):
+            return True
+        detail = cause.args[0] if getattr(cause, "args", None) else None
+        return any(
+            type(e).__name__ in ("SSLCertVerificationError", "CertificateError")
+            for e in (cause, detail)
+        )
+
+    @staticmethod
+    def _is_redirected(error: Exception, method: str, url: str) -> bool:
+        """True when the gateway answered with a redirect and that one failed."""
+        failed = getattr(error, "request", None)
+        return failed is not None and failed.url != requests.Request(method, url).prepare().url
 
     def is_available(self) -> bool:
         """

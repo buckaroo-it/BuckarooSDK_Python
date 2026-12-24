@@ -18,8 +18,11 @@ class CurlStrategy(HttpStrategy):
     using the curl command available on most systems.
     """
 
-    # curl exit codes: proxy or host not resolved, connection not established.
-    _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7)
+    # curl exit codes: proxy or host not resolved, connection not established,
+    # TLS handshake failed, certificate rejected.
+    _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7, 35, 60)
+    # curl exit codes with a complete answer: success, and an HTTP error status.
+    _ANSWERED_EXIT_CODES = (0, 22)
     # curl exit code for --max-time reached.
     _TIMEOUT_EXIT_CODE = 28
 
@@ -53,8 +56,8 @@ class CurlStrategy(HttpStrategy):
             HttpResponse: Response object
 
         Raises:
-            TimeoutError: If the request was sent and no response arrived in
-                time. The gateway may have processed it.
+            TimeoutError: If the request was sent and no complete response
+                arrived. The gateway may have processed it.
             Exception: If the request fails
         """
         # Build curl command
@@ -99,15 +102,20 @@ class CurlStrategy(HttpStrategy):
             except Exception as e:
                 error = Exception(f"Request failed: {str(e)}")
             else:
-                if result.returncode in self._CONNECT_FAILURE_EXIT_CODES:
+                # Output means that a server answered, for example with a
+                # redirect to a host that could not be reached.
+                if result.returncode in self._CONNECT_FAILURE_EXIT_CODES and not result.stdout:
                     # No connection was made, so nothing was sent: safe to
                     # retry for every method.
                     if last_attempt:
                         raise Exception("Connection error - check your internet connection")
                     continue
-                if result.returncode != self._TIMEOUT_EXIT_CODE:
+                if result.returncode in self._ANSWERED_EXIT_CODES:
                     return self._parse_curl_output(result)
-                error = TimeoutError(f"Request timeout after {effective_timeout} seconds")
+                if result.returncode == self._TIMEOUT_EXIT_CODE:
+                    error = TimeoutError(f"Request timeout after {effective_timeout} seconds")
+                else:
+                    error = self._incomplete_answer_error(result.stderr.strip())
 
             if last_attempt or not replay_safe:
                 raise error

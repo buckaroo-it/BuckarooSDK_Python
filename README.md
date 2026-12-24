@@ -114,7 +114,7 @@ else:  # failed, rejected or cancelled
 
 Read the outcome from the Buckaroo status, not from `response.success`. `success` only says that the HTTP call returned 2xx, which is also the case for a failed, rejected or cancelled payment. `is_successful()` is true only for status 190.
 
-A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when it does not answer in time it raises `BuckarooTimeoutError`. After a timeout the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
+A payment request is sent once. When the gateway answers with an error the SDK raises `BuckarooApiError`, and when no complete answer arrives, because of a timeout or a closed connection, it raises `BuckarooTimeoutError`. In that case the gateway may still have processed the request, so check the transaction before sending it again. Only `GET` requests and requests that could not connect are retried.
 
 The same request can be built with the fluent interface:
 

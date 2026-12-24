@@ -563,6 +563,17 @@ def create_logger(
     return BuckarooLoggingObserver(config)
 
 
+def mask_sensitive_data_from_env() -> bool:
+    """
+    Read BUCKAROO_LOG_MASK_SENSITIVE.
+
+    Only false, 0, no or off turns masking off, in any case and with spaces
+    around it. Any other value keeps it on.
+    """
+    value = os.getenv("BUCKAROO_LOG_MASK_SENSITIVE", "true")
+    return value.strip().lower() not in ("false", "0", "no", "off")
+
+
 def create_logger_from_env() -> BuckarooLoggingObserver:
     """
     Create logger from environment variables.
@@ -571,7 +582,8 @@ def create_logger_from_env() -> BuckarooLoggingObserver:
         BUCKAROO_LOG_LEVEL: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
         BUCKAROO_LOG_DESTINATION: Destination (stdout, file, both)
         BUCKAROO_LOG_FILE: Log file path
-        BUCKAROO_LOG_MASK_SENSITIVE: Whether to mask sensitive data (true/false)
+        BUCKAROO_LOG_MASK_SENSITIVE: Whether to mask sensitive data. On, unless the
+            value is false, 0, no or off
 
     Returns:
         Configured logging observer
@@ -587,7 +599,7 @@ def create_logger_from_env() -> BuckarooLoggingObserver:
     )
 
     log_file = os.getenv("BUCKAROO_LOG_FILE", "buckaroo_sdk.log")
-    mask_sensitive = os.getenv("BUCKAROO_LOG_MASK_SENSITIVE", "true").lower() == "true"
+    mask_sensitive = mask_sensitive_data_from_env()
 
     config = LogConfig(
         level=level, destination=destination, log_file=log_file, mask_sensitive_data=mask_sensitive

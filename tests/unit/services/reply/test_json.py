@@ -1,14 +1,12 @@
 """Tests for :class:`buckaroo.services.reply.json_reply.Json`.
 
-Validates the inverse of :meth:`BuckarooHttpClient._generate_hmac_signature`
-— given a known-good ``Authorization`` header, :class:`Json` must accept it.
+Given a known-good ``Authorization`` header in the format Buckaroo sends,
+:class:`Json` must accept it.
 """
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
+from unittest.mock import patch
 
 import pytest
 
@@ -21,17 +19,22 @@ STORE = "storekey123"
 SECRET = "secretkey"
 
 
+NONCE = "6c0524fea44e4ac2aa96defc79184223"
+TIMESTAMP = "1700000000"
+
+
 def _build_valid_header(method: str, url: str, body: str = "") -> str:
-    """Generate a real Authorization header using the SDK's HMAC generator."""
+    """Build the Authorization header in the format of a Buckaroo push message."""
+    return _build_header_with(NONCE, TIMESTAMP, url, method, body)
+
+
+def _build_header_with(
+    nonce: str, timestamp: str, url: str, method: str = "POST", body: str = ""
+) -> str:
+    """Sign a request with the SDK's own HMAC generator, a chosen nonce and timestamp."""
     client = BuckarooHttpClient(STORE, SECRET, BuckarooConfig())
-    return client._generate_hmac_signature(method, url, body)["Authorization"]
-
-
-def _build_header_with(nonce: str, timestamp: str, url: str) -> str:
-    """Sign an empty POST with a chosen nonce and timestamp."""
-    signing_string = f"{STORE}POST{Json._encode_url(url)}{timestamp}{nonce}"
-    digest = hmac.new(SECRET.encode(), signing_string.encode(), hashlib.sha256).digest()
-    return f"hmac {STORE}:{base64.b64encode(digest).decode()}:{nonce}:{timestamp}"
+    with patch("buckaroo.http.client.uuid.uuid4", return_value=nonce):
+        return client._generate_hmac_signature(method, url, body, timestamp)["Authorization"]
 
 
 class TestValidate:
@@ -96,7 +99,7 @@ class TestValidate:
 
     def test_accepts_ten_digit_timestamp(self):
         url = "https://shop.example/push"
-        header = _build_header_with("nonce123", "1700000000", url)
+        header = _build_header_with(NONCE, "1700000000", url)
         assert Json(STORE, SECRET).validate(header, url, "POST", "") is True
 
     @pytest.mark.parametrize(
@@ -115,16 +118,32 @@ class TestValidate:
     )
     def test_rejects_other_timestamp_formats(self, timestamp):
         url = "https://shop.example/push"
-        header = _build_header_with("nonce123", timestamp, url)
+        header = _build_header_with(NONCE, timestamp, url)
         assert Json(STORE, SECRET).validate(header, url, "POST", "") is False
 
     def test_rejects_characters_moved_between_nonce_and_timestamp(self):
         url = "https://shop.example/push"
-        header = _build_header_with("nonce123", "1700000000", url)
+        header = _build_header_with(NONCE, TIMESTAMP, url)
         prefix = header.rsplit(":", 2)[0]
         validator = Json(STORE, SECRET)
-        assert validator.validate(f"{prefix}:once123:1700000000n", url, "POST", "") is False
-        assert validator.validate(f"{prefix}:0nonce123:170000000", url, "POST", "") is False
+        moved_right = f"{prefix}:{NONCE[1:]}:{TIMESTAMP}{NONCE[0]}"
+        moved_left = f"{prefix}:{TIMESTAMP[-1]}{NONCE}:{TIMESTAMP[:-1]}"
+        assert validator.validate(moved_right, url, "POST", "") is False
+        assert validator.validate(moved_left, url, "POST", "") is False
+
+    @pytest.mark.parametrize("nonce", [NONCE, NONCE.upper(), "0" * 32])
+    def test_accepts_nonce_of_32_hexadecimal_characters(self, nonce):
+        url = "https://shop.example/push"
+        header = _build_header_with(nonce, TIMESTAMP, url, body="{}")
+        assert Json(STORE, SECRET).validate(header, url, "POST", "{}") is True
+
+    @pytest.mark.parametrize(
+        "nonce", ["", "nonce123", NONCE[:-1], f"{NONCE}0", f"{NONCE[:-1]}g", f"{NONCE}\n"]
+    )
+    def test_rejects_other_nonce_formats(self, nonce):
+        url = "https://shop.example/push"
+        header = _build_header_with(nonce, TIMESTAMP, url, body="{}")
+        assert Json(STORE, SECRET).validate(header, url, "POST", "{}") is False
 
 
 class TestConstruction:

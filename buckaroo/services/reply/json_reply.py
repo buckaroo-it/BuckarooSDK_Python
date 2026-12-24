@@ -20,7 +20,9 @@ import re
 from typing import Optional, Union
 from urllib.parse import quote
 
+# The format Buckaroo uses: a Unix time in seconds and a GUID without dashes.
 _TIMESTAMP = re.compile(r"[0-9]{10}")
+_NONCE = re.compile(r"[0-9a-f]{32}", re.IGNORECASE | re.ASCII)
 
 
 class Json:
@@ -51,7 +53,7 @@ class Json:
         provided_hash = parts[1]
         nonce = parts[2]
         timestamp = parts[3]
-        if not _TIMESTAMP.fullmatch(timestamp):
+        if not _TIMESTAMP.fullmatch(timestamp) or not _NONCE.fullmatch(nonce):
             return False
 
         content_b64 = self._md5_b64(body)

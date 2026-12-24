@@ -161,3 +161,28 @@ def test_failure_at_the_proxy_is_not_reported_as_sent(serve, transport, answer, 
 
     assert not isinstance(excinfo.value, BuckarooTimeoutError)
     assert set(proxy.methods) == {"CONNECT"}
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_earlier_failure_does_not_hide_that_a_request_was_sent(serve, transport):
+    not_tls = serve(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+    not_tls.url = not_tls.url.replace("http://", "https://")
+    server = serve(b"")
+
+    try:
+        _client(not_tls, transport).post("/json/Transaction", {"Invoice": "INV-1"})
+    except BuckarooApiError:
+        with pytest.raises(BuckarooTimeoutError, match="may have been processed"):
+            _client(server, transport).post("/json/Transaction", {"Invoice": "INV-1"})
+
+    assert server.methods == ["POST"]
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("target", ["/again", "nope://elsewhere/"])
+def test_redirect_that_cannot_be_followed_is_reported_as_sent(serve, transport, target):
+    location = b"Location: " + target.encode() + b"\r\n\r\n"
+    server = serve(b"HTTP/1.1 307 Redirect\r\nContent-Length: 0\r\n" + location)
+
+    with pytest.raises(BuckarooTimeoutError, match="may have been processed"):
+        _client(server, transport).post("/json/Transaction", {"Invoice": "INV-1"})

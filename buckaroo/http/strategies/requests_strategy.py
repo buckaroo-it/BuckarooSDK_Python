@@ -143,6 +143,11 @@ class RequestsStrategy(HttpStrategy):
         if data:
             request_kwargs["data"] = data
 
+        # Filled as soon as the headers of an answer arrive, also of a redirect.
+        # From then on, a failure can no longer mean that nothing was sent.
+        answers = []
+        request_kwargs["hooks"] = {"response": lambda answer, **_: answers.append(answer)}
+
         try:
             response = self.session.request(**request_kwargs)
 
@@ -158,8 +163,8 @@ class RequestsStrategy(HttpStrategy):
                 success=200 <= response.status_code < 300,
             )
 
-        except requests.exceptions.ConnectTimeout as e:
-            if self._is_redirected(e, method, url):
+        except requests.exceptions.ConnectTimeout:
+            if answers:
                 raise self._incomplete_answer_error()
             # No connection was made, so nothing was sent.
             raise Exception("Connection error - check your internet connection")
@@ -169,7 +174,7 @@ class RequestsStrategy(HttpStrategy):
             cause = self._connection_error_cause(e)
             if type(cause).__name__ == "ReadTimeoutError":
                 raise self._timeout_error(timeout)
-            if self._is_never_sent(cause) and not self._is_redirected(e, method, url):
+            if not answers and self._is_never_sent(cause):
                 raise Exception("Connection error - check your internet connection")
             raise self._incomplete_answer_error()
         except (
@@ -178,6 +183,8 @@ class RequestsStrategy(HttpStrategy):
         ):
             raise self._incomplete_answer_error()
         except requests.exceptions.RequestException as e:
+            if answers:
+                raise self._incomplete_answer_error()
             raise Exception(f"Request failed: {str(e)}")
 
     @staticmethod
@@ -220,14 +227,10 @@ class RequestsStrategy(HttpStrategy):
             for frame, _ in traceback.walk_tb(error.__traceback__):
                 if frame.f_code.co_name in ("_validate_conn", "_prepare_proxy"):
                     return True
-            pending += [*error.args, error.__cause__, error.__context__]
+            # Not __context__: that can be an earlier request, when the caller sends
+            # this one while it handles the failure of that one.
+            pending += error.args
         return False
-
-    @staticmethod
-    def _is_redirected(error: Exception, method: str, url: str) -> bool:
-        """True when the gateway answered with a redirect and that one failed."""
-        failed = getattr(error, "request", None)
-        return failed is not None and failed.url != requests.Request(method, url).prepare().url
 
     def is_available(self) -> bool:
         """

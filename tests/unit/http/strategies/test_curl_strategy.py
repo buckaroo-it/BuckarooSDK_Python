@@ -416,7 +416,7 @@ class TestRequestRetryLoop:
         assert run_mock.call_count == 2
         assert response.status_code == 200
 
-    @pytest.mark.parametrize("returncode", [5, 6, 7, 35, 60])
+    @pytest.mark.parametrize("returncode", [5, 6, 7, 35, 60, 97])
     def test_failed_connection_is_retried_for_post(self, returncode):
         # curl never connected, so nothing was sent and a retry cannot duplicate.
         strategy = CurlStrategy()

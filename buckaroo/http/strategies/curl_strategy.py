@@ -19,8 +19,8 @@ class CurlStrategy(HttpStrategy):
     """
 
     # curl exit codes: proxy or host not resolved, connection not established,
-    # TLS handshake failed, certificate rejected.
-    _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7, 35, 60)
+    # TLS handshake failed, certificate rejected, refused by a SOCKS proxy.
+    _CONNECT_FAILURE_EXIT_CODES = (5, 6, 7, 35, 60, 97)
     # curl exit codes: curl itself, the URL, a certificate file or the TLS
     # settings cannot be used. curl stops before it connects.
     _UNUSABLE_EXIT_CODES = (2, 3, 4, 53, 54, 58, 59, 66, 77)

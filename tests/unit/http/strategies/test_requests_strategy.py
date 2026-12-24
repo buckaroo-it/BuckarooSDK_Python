@@ -398,12 +398,18 @@ class TestRequestExceptionMapping:
         assert isinstance(error, TimeoutError)
         assert "may have been processed" in str(error)
 
-    def test_redirect_that_cannot_connect_in_time_is_a_timeout_error(self):
+    @pytest.mark.parametrize(
+        "name", ["ConnectTimeout", "ConnectionError", "TooManyRedirects", "InvalidSchema"]
+    )
+    def test_failure_after_a_redirect_is_a_timeout_error(self, name):
+        def redirect_and_fail(hooks, **kwargs):
+            hooks["response"](_fake_response(302), timeout=30)
+            cause = MaxRetryError(None, "/", NewConnectionError(None, "refused"))
+            raise getattr(rs_module.requests.exceptions, name)(cause)
+
         strategy = RequestsStrategy()
         strategy.session = MagicMock()
-        strategy.session.request.side_effect = rs_module.requests.exceptions.ConnectTimeout(
-            "slow", request=MagicMock(url="https://elsewhere.example.com/")
-        )
+        strategy.session.request.side_effect = redirect_and_fail
 
         with pytest.raises(TimeoutError, match="may have been processed"):
             strategy.request("POST", "https://example.com")
